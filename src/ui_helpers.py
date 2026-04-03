@@ -76,18 +76,20 @@ def adjust_theme_shade(color: str, is_dark_theme: bool) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def get_adjacent_positions(x, y, grid_size=4):
+def get_adjacent_positions(x, y, grid_size=4, grid_height=None):
     """
     Returns list of valid adjacent positions with their compass directions
 
     Args:
-        x (int): x coordinate
-        y (int): y coordinate
-        grid_size (int): size of the grid (default 4 for 4x4 grid)
+        x (int): x coordinate (row)
+        y (int): y coordinate (column)
+        grid_size (int): number of columns (default 4)
+        grid_height (int): number of rows; if None, uses grid_size (square grid)
 
     Returns:
         list: List of tuples containing (coordinates, direction)
     """
+    _rows = grid_height if grid_height is not None else grid_size
     directions = [
         (-1, -1, "SE"), (-1, 0, "S"), (-1, 1, "SW"),
         (0, -1, "E"),               (0, 1, "W"),
@@ -99,7 +101,7 @@ def get_adjacent_positions(x, y, grid_size=4):
     for dx, dy, compass in directions:
         new_x = x + dx
         new_y = y + dy
-        if 0 <= new_x < grid_size and 0 <= new_y < grid_size:
+        if 0 <= new_x < _rows and 0 <= new_y < grid_size:
             adjacent_positions.append(((new_x, new_y), compass))
 
     return adjacent_positions
