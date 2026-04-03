@@ -174,3 +174,103 @@ class MazeGame:
                             path, visited, seen)
             path.pop()
             visited[nr][nc] = False
+
+    def bfs_reachable(self, start: tuple, exit_tile: tuple) -> bool:
+        """
+        Fast early-exit BFS. Returns True the moment exit_tile is reachable
+        from start via any sequence of valid word-moves. Does not compute depth.
+        Builds the move cache for all tiles it visits (reused by bfs_optimal).
+        """
+        visited = {start}
+        queue = deque([start])
+        while queue:
+            tile = queue.popleft()
+            for _word, end_tile, _path in self.get_moves_from(tile):
+                if end_tile == exit_tile:
+                    return True
+                if end_tile not in visited:
+                    visited.add(end_tile)
+                    queue.append(end_tile)
+        return False
+
+    def bfs_optimal(self, start: tuple, exit_tile: tuple) -> int | None:
+        """
+        Full BFS over tile states. Returns the minimum number of word-moves
+        (turns) needed to reach exit_tile from start. Returns None if unreachable.
+
+        Reuses the _move_cache built during bfs_reachable.
+        """
+        visited = {start: 0}
+        queue = deque([(start, 0)])
+        while queue:
+            tile, depth = queue.popleft()
+            for _word, end_tile, _path in self.get_moves_from(tile):
+                if end_tile == exit_tile:
+                    return depth + 1
+                if end_tile not in visited:
+                    visited[end_tile] = depth + 1
+                    queue.append((end_tile, depth + 1))
+        return None
+
+    def validate_move(self, path: list) -> tuple[bool, str]:
+        """
+        Validate a player-submitted path.
+
+        Checks (in order):
+          1. path[0] == current_tile
+          2. path length >= 2
+          3. Each consecutive tile pair is adjacent
+          4. The spelled word exists in full_dict
+
+        Returns (True, word) on success, (False, "") on failure.
+        Does NOT increment turns_taken.
+        """
+        if not path or path[0] != self.current_tile:
+            return False, ""
+        if len(path) < 2:
+            return False, ""
+
+        # Adjacency check
+        for i in range(len(path) - 1):
+            r1, c1 = path[i]
+            r2, c2 = path[i + 1]
+            neighbors = {
+                pos for pos, _ in get_adjacent_positions(
+                    r1, c1,
+                    grid_size=MAZE_GRID_WIDTH,
+                    grid_height=MAZE_GRID_HEIGHT,
+                )
+            }
+            if (r2, c2) not in neighbors:
+                return False, ""
+
+        # Dictionary check
+        word = "".join(self.grid[r][c] for r, c in path)
+        if word not in self.full_dict:
+            return False, word
+
+        return True, word
+
+    def is_win(self) -> bool:
+        """Return True if the player is currently on the exit tile."""
+        return self.current_tile == self.exit_tile
+
+    def get_medal(self, turns_over: int) -> str:
+        """
+        Return the medal label for a completed game.
+        turns_over = turns_taken - optimal_turns  (always >= 0)
+        """
+        if turns_over == 0:
+            return "Perfect"
+        elif turns_over <= MAZE_MEDAL_GOLD:
+            return "Gold"
+        elif turns_over <= MAZE_MEDAL_SILVER:
+            return "Silver"
+        elif turns_over <= MAZE_MEDAL_BRONZE:
+            return "Bronze"
+        elif turns_over <= MAZE_MEDAL_DONE:
+            return "Well done"
+        elif turns_over <= MAZE_MEDAL_FINISHED:
+            return "At least you finished"
+        else:
+            return "Wow, did you get dizzy?"
