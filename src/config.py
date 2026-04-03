@@ -42,7 +42,7 @@ Before you can opt in to the leaderboard, you must agree to the following:
 
 API_KEY = "wrd_pk_7f9a8b3c4d2e1f0"
 URL_BASE = "https://www.wordiculum.com/api/leaderboard_api.php"
-MODE_NAMES = {1: "Classic", 2: "Blitz", 3: "Rush"}
+MODE_NAMES = {1: "Classic", 2: "Blitz", 3: "Rush", 4: "Maze"}
 
 VERS = "0.4.0"
 
@@ -341,6 +341,15 @@ TILE_DIM_FACTOR = 1.3
 PINK_MEDAL = (75, 125)
 PURPLE_MEDAL = (126, 200)
 GOLD_MEDAL = (201, 99999)
+
+MAZE_GRID_WIDTH      = 12
+MAZE_GRID_HEIGHT     = 6
+MAZE_MAX_WORD_LENGTH = 8    # hard cap on DFS depth during move generation
+MAZE_MEDAL_GOLD      = 3    # turns over optimal
+MAZE_MEDAL_SILVER    = 5
+MAZE_MEDAL_BRONZE    = 10
+MAZE_MEDAL_DONE      = 19
+MAZE_MEDAL_FINISHED  = 29
 
 DIRECTION_ARROWS = {
     (-1, -1): "⇖",  # NW
