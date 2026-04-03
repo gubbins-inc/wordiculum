@@ -2781,6 +2781,10 @@ async def main(page: ft.Page):
             hint_visualiser.value = 1
             imgtitle.src = "wordiculumrushsmall.png"
             deliver_medals(True)  # Hide medals in rush mode
+        elif e.control.value == "Maze":
+            close_playstyle_dialog()
+            open_maze_pagelet()
+            return   # skip page.update() — open_maze_pagelet handles it
         page.update()
 
     # Text descriptions for different game modes
@@ -2794,7 +2798,8 @@ async def main(page: ft.Page):
     game_mode_select = ft.RadioGroup(content=ft.Column([
         ft.Radio(value="Classic", label="Classic"),
         ft.Radio(value="Blitz", label="Blitz"),
-        ft.Radio(value="Rush", label="Rush")]), on_change=radiogroup_changed)
+        ft.Radio(value="Rush", label="Rush"),
+        ft.Radio(value="Maze", label="Maze")]), on_change=radiogroup_changed)
 
     # Dialog for selecting game play style
     playstyle_dialog = ft.AlertDialog(
