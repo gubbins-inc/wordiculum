@@ -6047,6 +6047,103 @@ async def main(page: ft.Page):
         show_snack(page, "Could not generate a solvable maze. Please try again.")
         close_maze_pagelet()
 
+    async def check_maze_move():
+        """
+        Validate the current selected path as a word-move.
+        Always costs 1 turn (valid or not).
+        On valid: move player to last tile, check for win.
+        On invalid: show snackbar, reset path to current tile.
+        """
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        path = list(maze_state["selected"])
+        if len(path) < 2:
+            show_snack(page, "Trace a path first — tap tiles to spell a word.")
+            return
+
+        is_valid, word = mg.validate_move(path)
+        mg.turns_taken += 1
+
+        if not is_valid:
+            # Reset path to current tile only
+            maze_state["selected"] = [mg.current_tile]
+            _maze_update_input_display()
+            update_maze_grid()
+            best_str = f"{mg.optimal_turns}" if mg.optimal_turns is not None else "—"
+            maze_turn_display.value = f"Turns: {mg.turns_taken}  |  Best: {best_str}"
+            show_snack(page, f"Not a valid word — turn wasted (turn {mg.turns_taken})")
+            page.update()
+            return
+
+        # Valid move — advance player
+        mg.current_tile = path[-1]
+        maze_state["selected"] = [mg.current_tile]
+        maze_state["cursor"] = mg.current_tile
+        _maze_update_input_display()
+        update_maze_grid()
+        best_str = f"{mg.optimal_turns}" if mg.optimal_turns is not None else "—"
+        maze_turn_display.value = f"Turns: {mg.turns_taken}  |  Best: {best_str}"
+        page.update()
+
+        if mg.is_win():
+            await show_maze_win()
+
+    async def show_maze_win():
+        """
+        Display the win result. Waits for bfs_optimal to finish if still running
+        (extremely unlikely — player must have moved very fast).
+        """
+        mg = maze_state["game"]
+        if mg is None:
+            return
+
+        # Wait for par if not yet known
+        if mg.optimal_turns is None and maze_state["par_task"] is not None:
+            try:
+                await maze_state["par_task"]
+            except asyncio.CancelledError:
+                pass
+
+        turns_over = mg.turns_taken - mg.optimal_turns if mg.optimal_turns is not None else 0
+        medal = mg.get_medal(turns_over)
+        best_val = mg.optimal_turns if mg.optimal_turns is not None else "?"
+
+        result_dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text(f"🎉 {medal}!", size=24, weight=ft.FontWeight.BOLD,
+                          text_align=ft.TextAlign.CENTER),
+            content=ft.Column(
+                controls=[
+                    ft.Text(
+                        f"Turns: {mg.turns_taken}  |  Best: {best_val}",
+                        size=18,
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                ],
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            actions=[
+                ft.TextButton("Play Again", on_click=lambda e: (
+                    setattr(result_dialog, "open", False),
+                    page.update(),
+                    page.run_task(new_maze_game),
+                )),
+                ft.TextButton("Quit", on_click=lambda e: (
+                    setattr(result_dialog, "open", False),
+                    page.update(),
+                    close_maze_pagelet(),
+                )),
+            ],
+            actions_alignment=ft.MainAxisAlignment.CENTER,
+        )
+
+        if result_dialog not in page.overlay:
+            page.overlay.append(result_dialog)
+        result_dialog.open = True
+        page.update()
+
     async def show_all_words(e):
         show_all_btn.disabled = True
         on_resize(None)
