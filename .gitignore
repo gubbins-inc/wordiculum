@@ -32,3 +32,4 @@ storage/
 # Temp
 *.tmp
 *.bak
+.worktrees/
