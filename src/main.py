@@ -5976,6 +5976,77 @@ async def main(page: ft.Page):
     # Update the game mode display if necessary
     new_game_btn.on_click = new_game
 
+    async def new_maze_game():
+        """
+        Two-phase maze startup:
+
+        Phase 1 (blocks briefly):
+          Generate grid -> place start/exit -> reachability BFS.
+          Repositions start/exit up to 20 times if unreachable.
+          Falls back to full grid regeneration if still failing.
+          Shows the grid as soon as a valid path exists.
+
+        Phase 2 (background, non-blocking):
+          Runs bfs_optimal in a thread to find the minimum turn count.
+          Updates the 'Best: N' display when complete.
+          Player can already interact with the grid during this phase.
+        """
+        # Cancel any in-flight par task from a previous game
+        if maze_state["par_task"] is not None and not maze_state["par_task"].done():
+            maze_state["par_task"].cancel()
+
+        # Reset state
+        maze_state["selected"] = []
+        maze_state["cursor"] = None
+        maze_state["game"] = None
+        maze_turn_display.value = "Turns: 0  |  Best: —"
+        maze_input_display.value = ""
+        maze_grid_view.controls = []
+        page.update()
+
+        MAX_REPOSITION = 20
+        MAX_REGEN = 5
+
+        for _regen in range(MAX_REGEN):
+            mg = MazeGame(game._trie, game.full_dict)
+            await asyncio.to_thread(mg.generate_grid)
+
+            for _attempt in range(MAX_REPOSITION):
+                mg.place_start_exit()
+                reachable = await asyncio.to_thread(
+                    mg.bfs_reachable, mg.start_tile, mg.exit_tile
+                )
+                if reachable:
+                    break
+            else:
+                continue  # try a fresh grid
+
+            # Reachable - hand control to the player
+            maze_state["game"] = mg
+            maze_state["selected"] = [mg.current_tile]
+            maze_state["cursor"] = mg.current_tile
+            update_maze_grid()
+            maze_turn_display.value = "Turns: 0  |  Best: —"
+            page.update()
+
+            # Phase 2 - calculate optimal turns in background
+            async def _calculate_par(mg=mg):
+                opt = await asyncio.to_thread(
+                    mg.bfs_optimal, mg.start_tile, mg.exit_tile
+                )
+                if opt is not None and maze_state["game"] is mg:
+                    mg.optimal_turns = opt
+                    turns = mg.turns_taken
+                    maze_turn_display.value = f"Turns: {turns}  |  Best: {opt}"
+                    maze_turn_display.update()
+
+            maze_state["par_task"] = asyncio.create_task(_calculate_par())
+            return  # success
+
+        # All regen attempts failed
+        show_snack(page, "Could not generate a solvable maze. Please try again.")
+        close_maze_pagelet()
+
     async def show_all_words(e):
         show_all_btn.disabled = True
         on_resize(None)
