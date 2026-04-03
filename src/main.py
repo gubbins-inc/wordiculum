@@ -1615,7 +1615,7 @@ async def main(page: ft.Page):
                         ft.Container(
                             content=maze_input_display,
                             expand=True,
-                            alignment=ft.alignment.center,
+                            alignment=ft.Alignment(0, 0),
                         ),
                         ft.ElevatedButton(
                             "Submit",
@@ -4806,7 +4806,7 @@ async def main(page: ft.Page):
             bgcolor=bgcolor,
             border_radius=tile_h * 0.5,
             border=border,
-            alignment=ft.alignment.center,
+            alignment=ft.Alignment(0, 0),
             on_click=lambda e, r=row, c=col: maze_tile_clicked(r, c),
         )
 
