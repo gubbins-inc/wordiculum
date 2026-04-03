@@ -1565,6 +1565,80 @@ async def main(page: ft.Page):
 
     scores_pagelet, scores_tabs, refresh_scores = create_scores_pagelet()
 
+    # ── Maze mode pagelet ──────────────────────────────────────────────────────
+    maze_turn_display = ft.Text(
+        "Turns: 0  |  Best: —",
+        size=22,
+        weight=ft.FontWeight.BOLD,
+        text_align=ft.TextAlign.CENTER,
+    )
+    maze_input_display = ft.Text(
+        "",
+        size=20,
+        text_align=ft.TextAlign.CENTER,
+    )
+    maze_grid_view = ft.Column(controls=[], spacing=4, tight=True)
+
+    maze_pagelet = ft.Container(
+        content=ft.Column(
+            controls=[
+                # Header row
+                ft.Row(
+                    controls=[
+                        ft.Text("Maze Mode", size=22, weight=ft.FontWeight.BOLD),
+                        ft.IconButton(
+                            icon=ft.Icons.CLOSE,
+                            tooltip="Quit maze",
+                            on_click=lambda e: close_maze_pagelet(),
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
+                # Turn / Best counter
+                ft.Row(
+                    controls=[maze_turn_display],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                ),
+                # The 12x6 grid
+                ft.Row(
+                    controls=[maze_grid_view],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                ),
+                # Input row
+                ft.Row(
+                    controls=[
+                        ft.IconButton(
+                            icon=ft.Icons.UNDO,
+                            tooltip="Undo last tile",
+                            on_click=lambda e: maze_undo(),
+                        ),
+                        ft.Container(
+                            content=maze_input_display,
+                            expand=True,
+                            alignment=ft.alignment.center,
+                        ),
+                        ft.ElevatedButton(
+                            "Submit",
+                            on_click=lambda e: page.run_task(check_maze_move),
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ],
+            spacing=12,
+            expand=True,
+        ),
+        bgcolor=ft.Colors.SURFACE,
+        border_radius=10,
+        padding=20,
+        visible=False,
+        expand=True,
+        height=FALLBACK_HEIGHT,
+        width=FALLBACK_WIDTH,
+    )
+    # ── End maze pagelet ───────────────────────────────────────────────────────
+
     def toggle_scores_pagelet(e):
         on_resize(None)
         scores_pagelet.visible = not scores_pagelet.visible
@@ -1574,6 +1648,35 @@ async def main(page: ft.Page):
         refresh_scores(None)
         on_resize(None)
         page.update()
+
+    def open_maze_pagelet():
+        """Show the maze pagelet, hide main game UI."""
+        main_content.visible = False
+        maze_pagelet.visible = True
+        page.update()
+        page.run_task(new_maze_game)
+
+    def close_maze_pagelet():
+        """Hide the maze pagelet, restore main game UI. Cancels background BFS task."""
+        if maze_state["par_task"] is not None and not maze_state["par_task"].done():
+            maze_state["par_task"].cancel()
+            maze_state["par_task"] = None
+        maze_state["game"] = None
+        maze_state["selected"] = []
+        maze_state["cursor"] = None
+        maze_pagelet.visible = False
+        main_content.visible = True
+        on_resize(None)
+        page.update()
+
+    def maze_undo():
+        """Remove the last tile from the path (cannot undo past the start tile)."""
+        sel = maze_state["selected"]
+        if len(sel) > 1:
+            sel.pop()
+            _maze_update_input_display()
+            update_maze_grid()
+            page.update()
 
     def on_input_change(e):
         """
@@ -3934,6 +4037,12 @@ async def main(page: ft.Page):
                         expand=True,
                         height=game.gridstates.true_page_height,
                         width=game.gridstates.true_page_width,
+                    ),
+                    ft.Container(
+                        content=maze_pagelet,
+                        expand=True,
+                        height=FALLBACK_HEIGHT,
+                        width=FALLBACK_WIDTH,
                     ),
                     main_content,  # Main game interface
                     sidebar,  # Collapsible sidebar
