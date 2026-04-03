@@ -94,3 +94,83 @@ class MazeGame:
         self.start_tile = edge_tiles[0]
         self.exit_tile = edge_tiles[1]
         self.current_tile = self.start_tile
+
+    def get_moves_from(self, tile: tuple) -> list[tuple]:
+        """
+        Return all valid word-moves starting from `tile`.
+        Each move is (word, end_tile, path) where:
+          - word: the string spelled by the path
+          - end_tile: (row, col) of the last tile in the path
+          - path: list of (row, col) tuples
+
+        Results are deduplicated by (start_tile, end_tile, word):
+        multiple adjacency routes spelling the same word to the same end tile
+        are collapsed to one entry.
+
+        Results are cached - subsequent calls for the same tile are free.
+        """
+        if tile in self._move_cache:
+            return self._move_cache[tile]
+
+        row, col = tile
+        letter = self.grid[row][col]
+
+        # Fast-fail: if first letter not in trie, no words can start here
+        if letter not in self.trie.root.children:
+            self._move_cache[tile] = []
+            return []
+
+        seen: dict[tuple, tuple] = {}  # (start, end, word) -> (word, end_tile, path)
+        visited = [[False] * MAZE_GRID_WIDTH for _ in range(MAZE_GRID_HEIGHT)]
+        visited[row][col] = True
+
+        self._dfs_moves(
+            row, col,
+            tile,
+            self.trie.root.children[letter],
+            [tile],
+            visited,
+            seen,
+        )
+
+        moves = list(seen.values())
+        self._move_cache[tile] = moves
+        return moves
+
+    def _dfs_moves(self, row: int, col: int, start_tile: tuple,
+                   trie_node, path: list, visited: list, seen: dict):
+        """
+        Recursive DFS for move generation.
+        - trie_node: current node in the trie (already advanced past current letter)
+        - path: list of (row, col) visited so far (includes start tile)
+        - seen: dedup dict keyed on (start_tile, end_tile, word)
+        """
+        # Record a valid move if current path spells a complete word (length >= 2)
+        if trie_node.end_of_word and len(path) >= 2:
+            word = "".join(self.grid[r][c] for r, c in path)
+            end_tile = path[-1]
+            key = (start_tile, end_tile, word)
+            if key not in seen:
+                seen[key] = (word, end_tile, list(path))
+
+        # Hard cap: don't explore beyond MAZE_MAX_WORD_LENGTH tiles
+        if len(path) >= MAZE_MAX_WORD_LENGTH:
+            return
+
+        # Explore adjacent tiles
+        for (nr, nc), _ in get_adjacent_positions(
+            row, col,
+            grid_size=MAZE_GRID_WIDTH,
+            grid_height=MAZE_GRID_HEIGHT,
+        ):
+            if visited[nr][nc]:
+                continue
+            next_letter = self.grid[nr][nc]
+            if next_letter not in trie_node.children:
+                continue  # trie prefix pruning
+            visited[nr][nc] = True
+            path.append((nr, nc))
+            self._dfs_moves(nr, nc, start_tile, trie_node.children[next_letter],
+                            path, visited, seen)
+            path.pop()
+            visited[nr][nc] = False
