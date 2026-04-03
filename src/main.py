@@ -527,6 +527,8 @@ async def main(page: ft.Page):
         "cursor": None,        # (row, col) controller cursor, or None
         "par_task": None,      # asyncio.Task for background bfs_optimal
         "history": [],         # list of (row, col) — previous current_tile positions for retreat
+        "solution_viewing": False,  # True when stepping through the solution path
+        "solution_step": 0,         # current step index in solution_path
     }
 
     # Set initial page dimensions
@@ -1579,7 +1581,68 @@ async def main(page: ft.Page):
         size=20,
         text_align=ft.TextAlign.CENTER,
     )
+    maze_solution_step_display = ft.Text(
+        "",
+        size=18,
+        weight=ft.FontWeight.W_500,
+        text_align=ft.TextAlign.CENTER,
+    )
     maze_grid_view = ft.Column(controls=[], spacing=4, tight=True)
+
+    maze_gameplay_row = ft.Row(
+        controls=[
+            ft.IconButton(
+                icon=ft.Icons.UNDO,
+                tooltip="Undo last tile in current path",
+                on_click=lambda e: maze_undo(),
+            ),
+            ft.Container(
+                content=maze_input_display,
+                expand=True,
+                alignment=ft.Alignment(0, 0),
+            ),
+            ft.ElevatedButton(
+                "Submit",
+                on_click=lambda e: page.run_task(check_maze_move),
+            ),
+            ft.ElevatedButton(
+                "Retreat +1",
+                tooltip="Go back one move (+1 turn penalty)",
+                on_click=lambda e: maze_retreat(),
+            ),
+        ],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        visible=True,
+    )
+
+    maze_solution_row = ft.Row(
+        controls=[
+            ft.IconButton(
+                icon=ft.Icons.ARROW_BACK,
+                tooltip="Previous word",
+                on_click=lambda e: maze_solution_prev(),
+            ),
+            ft.Container(
+                content=maze_solution_step_display,
+                expand=True,
+                alignment=ft.Alignment(0, 0),
+            ),
+            ft.IconButton(
+                icon=ft.Icons.ARROW_FORWARD,
+                tooltip="Next word",
+                on_click=lambda e: maze_solution_next(),
+            ),
+            ft.ElevatedButton(
+                "Done",
+                tooltip="Close solution view",
+                on_click=lambda e: exit_solution_view(),
+            ),
+        ],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        visible=False,
+    )
 
     maze_pagelet = ft.Container(
         content=ft.Column(
@@ -1591,8 +1654,13 @@ async def main(page: ft.Page):
                         ft.Row(
                             controls=[
                                 ft.IconButton(
-                                    icon=ft.Icons.REFRESH,
-                                    tooltip="Restart maze",
+                                    icon=ft.Icons.REPLAY,
+                                    tooltip="Restart (same grid)",
+                                    on_click=lambda e: restart_maze_game(),
+                                ),
+                                ft.IconButton(
+                                    icon=ft.Icons.SHUFFLE,
+                                    tooltip="New map",
                                     on_click=lambda e: page.run_task(new_maze_game),
                                 ),
                                 ft.IconButton(
@@ -1616,32 +1684,10 @@ async def main(page: ft.Page):
                     controls=[maze_grid_view],
                     alignment=ft.MainAxisAlignment.CENTER,
                 ),
-                # Input row
-                ft.Row(
-                    controls=[
-                        ft.IconButton(
-                            icon=ft.Icons.UNDO,
-                            tooltip="Undo last tile in current path",
-                            on_click=lambda e: maze_undo(),
-                        ),
-                        ft.Container(
-                            content=maze_input_display,
-                            expand=True,
-                            alignment=ft.Alignment(0, 0),
-                        ),
-                        ft.ElevatedButton(
-                            "Submit",
-                            on_click=lambda e: page.run_task(check_maze_move),
-                        ),
-                        ft.ElevatedButton(
-                            "Retreat +1",
-                            tooltip="Go back one move (+1 turn penalty)",
-                            on_click=lambda e: maze_retreat(),
-                        ),
-                    ],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
+                # Gameplay controls (hidden during solution view)
+                maze_gameplay_row,
+                # Solution navigation (shown during solution view)
+                maze_solution_row,
             ],
             spacing=12,
             expand=True,
@@ -1685,6 +1731,10 @@ async def main(page: ft.Page):
         maze_state["selected"] = []
         maze_state["cursor"] = None
         maze_state["history"] = []
+        maze_state["solution_viewing"] = False
+        maze_state["solution_step"] = 0
+        maze_gameplay_row.visible = True
+        maze_solution_row.visible = False
         maze_pagelet.visible = False
         main_content.visible = True
         right_stuff.visible = True
@@ -1719,6 +1769,118 @@ async def main(page: ft.Page):
         maze_turn_display.value = f"Turns: {mg.turns_taken}  |  Best: {best_str}"
         show_snack(page, f"Retreated — turn {mg.turns_taken}")
         page.update()
+
+    def restart_maze_game():
+        """Restart on the same grid: reset player to start, clear turns/history."""
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        # Cancel any in-flight par task
+        if maze_state["par_task"] is not None and not maze_state["par_task"].done():
+            maze_state["par_task"].cancel()
+        mg.current_tile = mg.start_tile
+        mg.turns_taken = 0
+        maze_state["selected"] = [mg.start_tile]
+        maze_state["cursor"] = mg.start_tile
+        maze_state["history"] = []
+        exit_solution_view()
+        _maze_update_input_display()
+        update_maze_grid()
+        best_str = f"{mg.optimal_turns}" if mg.optimal_turns is not None else "—"
+        maze_turn_display.value = f"Turns: 0  |  Best: {best_str}"
+        page.update()
+
+    def enter_solution_view():
+        """Switch to solution step-through mode."""
+        mg = maze_state["game"]
+        if mg is None or not mg.solution_path:
+            show_snack(page, "No solution available yet — wait for Best to calculate.")
+            return
+        maze_state["solution_viewing"] = True
+        maze_state["solution_step"] = 0
+        maze_gameplay_row.visible = False
+        maze_solution_row.visible = True
+        _render_solution_step()
+        page.update()
+
+    def exit_solution_view():
+        """Return from solution view to gameplay (or idle) mode."""
+        maze_state["solution_viewing"] = False
+        maze_state["solution_step"] = 0
+        maze_gameplay_row.visible = True
+        maze_solution_row.visible = False
+        # Restore grid to current game state
+        update_maze_grid()
+        page.update()
+
+    def _render_solution_step():
+        """Render the grid for the current solution step."""
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        step = maze_state["solution_step"]
+        solution = mg.solution_path
+        if not solution:
+            return
+        word, tile_path = solution[step]
+        display_word = word.replace("*", "qu")
+        maze_solution_step_display.value = (
+            f"Word {step + 1} of {len(solution)}: {display_word.upper()}"
+        )
+        # Render grid highlighting this word's path
+        tile_w, tile_h = _maze_tile_dims()
+        rows = []
+        path_set = set(tile_path)
+        start_tile = tile_path[0]
+        end_tile = tile_path[-1]
+        for r in range(MAZE_GRID_HEIGHT):
+            row_tiles = []
+            for c in range(MAZE_GRID_WIDTH):
+                pos = (r, c)
+                letter = mg.grid[r][c].replace("*", "qu")
+                if pos == start_tile:
+                    bgcolor = ft.Colors.BLUE_400
+                elif pos == end_tile:
+                    bgcolor = ft.Colors.GREEN_400
+                elif pos in path_set:
+                    bgcolor = ft.Colors.AMBER_200
+                elif pos == mg.exit_tile:
+                    bgcolor = ft.Colors.GREEN_900
+                else:
+                    bgcolor = ft.Colors.GREY_800
+                tile = ft.Container(
+                    content=ft.Text(
+                        letter,
+                        size=max(10, tile_w // 3),
+                        weight=ft.FontWeight.BOLD,
+                        text_align=ft.TextAlign.CENTER,
+                        color=ft.Colors.WHITE,
+                    ),
+                    width=tile_w,
+                    height=tile_h,
+                    bgcolor=bgcolor,
+                    border_radius=tile_h * 0.3,
+                )
+                row_tiles.append(tile)
+            rows.append(ft.Row(controls=row_tiles, spacing=3, tight=True))
+        maze_grid_view.controls = rows
+
+    def maze_solution_prev():
+        """Step back one word in the solution view."""
+        if maze_state["solution_step"] > 0:
+            maze_state["solution_step"] -= 1
+            _render_solution_step()
+            page.update()
+
+    def maze_solution_next():
+        """Step forward one word in the solution view."""
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        if maze_state["solution_step"] < len(mg.solution_path) - 1:
+            maze_state["solution_step"] += 1
+            _render_solution_step()
+            page.update()
 
     def on_input_change(e):
         """
@@ -6143,6 +6305,10 @@ async def main(page: ft.Page):
         maze_state["cursor"] = None
         maze_state["game"] = None
         maze_state["history"] = []
+        maze_state["solution_viewing"] = False
+        maze_state["solution_step"] = 0
+        maze_gameplay_row.visible = True
+        maze_solution_row.visible = False
         maze_turn_display.value = "Turns: 0  |  Best: —"
         maze_input_display.value = ""
         maze_grid_view.controls = []
@@ -6275,7 +6441,17 @@ async def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             actions=[
-                ft.TextButton("Play Again", on_click=lambda e: (
+                ft.TextButton("Show Solution", on_click=lambda e: (
+                    setattr(result_dialog, "open", False),
+                    page.update(),
+                    enter_solution_view(),
+                )),
+                ft.TextButton("Restart", on_click=lambda e: (
+                    setattr(result_dialog, "open", False),
+                    page.update(),
+                    restart_maze_game(),
+                )),
+                ft.TextButton("New Map", on_click=lambda e: (
                     setattr(result_dialog, "open", False),
                     page.update(),
                     page.run_task(new_maze_game),

@@ -46,6 +46,7 @@ class MazeGame:
         self.start_tile: tuple | None = None
         self.turns_taken: int = 0
         self.optimal_turns: int | None = None
+        self.solution_path: list = []   # list of (word, [tile, ...]) for the optimal route
         self._move_cache: dict = {}
 
     def generate_grid(self):
@@ -196,20 +197,33 @@ class MazeGame:
     def bfs_optimal(self, start: tuple, exit_tile: tuple) -> int | None:
         """
         Full BFS over tile states. Returns the minimum number of word-moves
-        (turns) needed to reach exit_tile from start. Returns None if unreachable.
+        needed to reach exit_tile from start, and stores the optimal route in
+        self.solution_path as a list of (word, tile_list) tuples.
 
         Reuses the _move_cache built during bfs_reachable.
         """
-        visited = {start: 0}
+        # came_from[tile] = (prev_tile, word, tile_path) or None for start
+        came_from = {start: None}
         queue = deque([(start, 0)])
         while queue:
             tile, depth = queue.popleft()
-            for _word, end_tile, _path in self.get_moves_from(tile):
-                if end_tile == exit_tile:
-                    return depth + 1
-                if end_tile not in visited:
-                    visited[end_tile] = depth + 1
+            for word, end_tile, tile_path in self.get_moves_from(tile):
+                if end_tile not in came_from:
+                    came_from[end_tile] = (tile, word, tile_path)
+                    if end_tile == exit_tile:
+                        # Reconstruct and store solution path
+                        path = []
+                        t = end_tile
+                        while came_from[t] is not None:
+                            prev_t, w, tp = came_from[t]
+                            path.append((w, tp))
+                            t = prev_t
+                        path.reverse()
+                        self.solution_path = path
+                        self.optimal_turns = depth + 1
+                        return depth + 1
                     queue.append((end_tile, depth + 1))
+        self.solution_path = []
         return None
 
     def validate_move(self, path: list) -> tuple[bool, str]:
