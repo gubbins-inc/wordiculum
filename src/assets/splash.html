@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wordiculum Arcade Attract Mode</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Bungee&family=Press+Start+2P&display=swap');
+
+        :root {
+            --neon-pink: #ff00aa;
+            --neon-blue: #00d4ff;
+            --neon-purple: #8a2be2;
+            --neon-green: #00ffcc;
+            --bg-dark: #050510;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: var(--bg-dark);
+            overflow: hidden;
+            font-family: 'Bungee', cursive;
+            color: white;
+            user-select: none;
+        }
+
+        /* CRT Scanline Effect */
+        #crt-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            background-size: 100% 4px, 3px 100%;
+            z-index: 100;
+            pointer-events: none;
+            box-shadow: inset 0 0 100px rgba(0,0,0,0.9);
+        }
+
+        /* 3D Canvas Background */
+        #particles {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* Main UI Container */
+        .ui-layer {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+
+        /* Logo Styling & Animation */
+        .logo-container {
+            position: relative;
+            text-align: center;
+            perspective: 1000px;
+        }
+
+        .logo {
+            font-size: 8vw;
+            margin: 0;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            background: linear-gradient(to bottom, #e0c3fc 0%, #8ec5fc 50%, #ff9a9e 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            -webkit-text-stroke: 2px #fff;
+            filter: drop-shadow(0 0 10px var(--neon-purple)) drop-shadow(0 0 30px var(--neon-pink));
+
+            /* Animation Sequence */
+            opacity: 0;
+            transform: scale(5) translateZ(-1000px);
+            animation: 
+                slam 0.8s cubic-bezier(0.1, 0.9, 0.2, 1) forwards,
+                shake 0.4s 0.8s,
+                neon-pulse 2s infinite alternate 1.2s,
+                float 4s ease-in-out infinite 1.2s;
+        }
+
+        .subtitle {
+            font-family: 'Press Start 2P', monospace;
+            font-size: 1.5vw;
+            color: var(--neon-green);
+            margin-top: 20px;
+            text-shadow: 3px 3px 0px #000, 0 0 15px var(--neon-green);
+            opacity: 0;
+            transform: translateY(50px);
+            animation: slide-up 0.5s ease-out 1.2s forwards;
+        }
+
+        /* Loading / Status Area */
+        .status-area {
+            position: absolute;
+            bottom: 10%;
+            width: 60%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .progress-container {
+            width: 100%;
+            height: 20px;
+            border: 4px solid #fff;
+            padding: 4px;
+            box-shadow: 0 0 15px var(--neon-blue), inset 0 0 10px var(--neon-blue);
+            opacity: 0;
+            animation: fade-in 0.5s ease-out 1.5s forwards;
+        }
+
+        .progress-bar {
+            width: 0%;
+            height: 100%;
+            background: var(--neon-blue);
+            box-shadow: 0 0 10px var(--neon-blue);
+            transition: width 0.1s linear;
+        }
+
+        .status-text {
+            font-family: 'Press Start 2P', monospace;
+            font-size: 2vw;
+            color: #ff0055;
+            text-shadow: 0 0 15px #ff0055, 2px 2px 0px #000;
+            opacity: 0;
+            animation: fade-in 0.5s ease-out 1.5s forwards;
+        }
+
+        .blink {
+            animation: blink-anim 0.15s infinite;
+        }
+
+        .slow-blink {
+            animation: blink-anim 0.8s infinite;
+        }
+
+        /* Screen Flash Effect */
+        #flash {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: white;
+            z-index: 50;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .do-flash {
+            animation: screen-flash 0.5s ease-out 0.8s forwards;
+        }
+
+        /* Keyframes */
+        @keyframes slam {
+            0% { opacity: 0; transform: scale(5) translateZ(-1000px); }
+            100% { opacity: 1; transform: scale(1) translateZ(0); }
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translate(0, 0) rotate(0deg); }
+            10%, 30%, 50%, 70%, 90% { transform: translate(-15px, 10px) rotate(-3deg); }
+            20%, 40%, 60%, 80% { transform: translate(15px, -10px) rotate(3deg); }
+        }
+
+        @keyframes neon-pulse {
+            0% { filter: drop-shadow(0 0 10px var(--neon-purple)) drop-shadow(0 0 20px var(--neon-pink)); }
+            100% { filter: drop-shadow(0 0 20px var(--neon-purple)) drop-shadow(0 0 50px var(--neon-pink)) drop-shadow(0 0 80px #fff); }
+        }
+
+        @keyframes float {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-15px); }
+        }
+
+        @keyframes slide-up {
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes fade-in {
+            to { opacity: 1; }
+        }
+
+        @keyframes blink-anim {
+            0%, 49% { opacity: 1; }
+            50%, 100% { opacity: 0; }
+        }
+
+        @keyframes screen-flash {
+            0% { opacity: 1; }
+            100% { opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="crt-overlay"></div>
+    <div id="flash" class="do-flash"></div>
+    <canvas id="particles"></canvas>
+
+    <div class="ui-layer">
+        <div class="logo-container">
+            <h1 class="logo">WORDICULUM</h1>
+            <h2 class="subtitle">A WORD DISCOVERY PUZZLE GAME</h2>
+        </div>
+
+        <div class="status-area">
+            <div class="progress-container">
+                <div class="progress-bar" id="loading-bar"></div>
+            </div>
+            <div class="status-text" id="status-msg">LOADING<span class="blink">...</span></div>
+        </div>
+    </div>
+
+    <script>
+        // --- 3D Tile Particle System ---
+        const canvas = document.getElementById('particles');
+        const ctx = canvas.getContext('2d');
+        let width, height;
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        const tileTypes = [
+            { color: '#4caf50', shadow: '#2e7d32', prob: 0.6, type: 'normal' }, // Green
+            { color: '#ff9800', shadow: '#e65100', prob: 0.2, type: 'big' },    // Orange
+            { color: '#424242', shadow: '#212121', prob: 0.1, type: 'dead' },   // Grey
+            { color: '#f44336', shadow: '#b71c1c', prob: 0.1, type: 'dying' }   // Red
+        ];
+
+        function getRandomType() {
+            let r = Math.random();
+            let sum = 0;
+            for (let t of tileTypes) {
+                sum += t.prob;
+                if (r <= sum) return t;
+            }
+            return tileTypes[0];
+        }
+
+        class Tile {
+            constructor() {
+                this.reset(true);
+            }
+
+            reset(randomZ = false) {
+                this.x = (Math.random() - 0.5) * 3000;
+                this.y = (Math.random() - 0.5) * 3000;
+                this.z = randomZ ? Math.random() * 2000 : 2000;
+                this.letter = letters[Math.floor(Math.random() * letters.length)];
+                this.typeInfo = getRandomType();
+                this.rot = Math.random() * Math.PI * 2;
+                this.rotSpeed = (Math.random() - 0.5) * 0.05;
+                this.speed = 5 + Math.random() * 15;
+            }
+
+            update(speedMultiplier) {
+                this.z -= this.speed * speedMultiplier;
+                this.rot += this.rotSpeed;
+                if (this.z <= 10) this.reset();
+            }
+
+            draw(ctx, w, h) {
+                const fov = 600;
+                const scale = fov / this.z;
+                const sx = this.x * scale + w / 2;
+                const sy = this.y * scale + h / 2;
+                const size = 120 * scale;
+
+                // Culling
+                if (sx < -size || sx > w + size || sy < -size || sy > h + size) return;
+
+                ctx.save();
+                ctx.translate(sx, sy);
+                ctx.rotate(this.rot);
+
+                // Tile Background
+                ctx.fillStyle = this.typeInfo.color;
+
+                // Dying effect (glow/flame simulation)
+                if (this.typeInfo.type === 'dying') {
+                    ctx.shadowColor = '#ff0000';
+                    ctx.shadowBlur = 30 * scale;
+                    // Jitter position slightly for dying tiles
+                    ctx.translate((Math.random()-0.5)*5*scale, (Math.random()-0.5)*5*scale);
+                } else {
+                    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+                    ctx.shadowBlur = 10 * scale;
+                }
+
+                // Draw rounded rect (fallback to standard rect if unsupported, but modern browsers support roundRect)
+                ctx.beginPath();
+                if (ctx.roundRect) {
+                    ctx.roundRect(-size/2, -size/2, size, size, 15 * scale);
+                } else {
+                    ctx.rect(-size/2, -size/2, size, size);
+                }
+                ctx.fill();
+
+                // Inner border
+                ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+                ctx.lineWidth = 2 * scale;
+                ctx.stroke();
+
+                // Letter
+                ctx.fillStyle = this.typeInfo.type === 'dead' ? '#757575' : '#ffffff';
+                ctx.font = `bold ${size * 0.6}px 'Bungee', sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                // Add R.I.P text for dead/dying
+                if (this.typeInfo.type === 'dead' || this.typeInfo.type === 'dying') {
+                    ctx.fillText(this.letter, 0, -size * 0.1);
+                    ctx.fillStyle = this.typeInfo.type === 'dying' ? '#000' : '#b71c1c';
+                    ctx.font = `bold ${size * 0.2}px 'Press Start 2P', monospace`;
+                    ctx.fillText('R.I.P', 0, size * 0.35);
+                } else {
+                    ctx.fillText(this.letter, 0, 0);
+                }
+
+                // Score number (top right)
+                if (this.typeInfo.type !== 'dead') {
+                    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+                    ctx.font = `bold ${size * 0.2}px 'Bungee', sans-serif`;
+                    ctx.textAlign = 'right';
+                    ctx.fillText(Math.floor(Math.random()*10)+1, size*0.4, -size*0.3);
+                }
+
+                ctx.restore();
+            }
+        }
+
+        const tiles = Array.from({ length: 150 }, () => new Tile());
+        let globalSpeed = 0.1; // Starts slow during slam
+        let targetSpeed = 1.0;
+
+        // --- Loading Logic ---
+        let progress = 0;
+        const bar = document.getElementById('loading-bar');
+        const statusMsg = document.getElementById('status-msg');
+        let isLoaded = false;
+
+        function updateLoading() {
+            if (isLoaded) return;
+
+            // Simulate erratic arcade loading
+            progress += Math.random() * 2;
+            if (progress > 100) progress = 100;
+
+            bar.style.width = progress + '%';
+
+            if (progress === 100) {
+                isLoaded = true;
+                targetSpeed = 3.0; // Hyperdrive when loaded
+                setTimeout(() => {
+                    statusMsg.innerHTML = 'INSERT COIN <br><span style="font-size: 1vw; color: #fff;">OR PRESS START</span>';
+                    statusMsg.className = 'status-text slow-blink';
+                    statusMsg.style.color = '#00ffcc';
+                    statusMsg.style.textShadow = '0 0 20px #00ffcc, 2px 2px 0px #000';
+                    document.querySelector('.progress-container').style.display = 'none';
+                }, 500);
+            } else {
+                requestAnimationFrame(updateLoading);
+            }
+        }
+
+        // Start loading sequence after initial slam animation (approx 1.5s)
+        setTimeout(() => {
+            targetSpeed = 1.5;
+            updateLoading();
+        }, 1500);
+
+        // --- Main Render Loop ---
+        function animate() {
+            // Clear with trail effect
+            ctx.fillStyle = 'rgba(5, 5, 16, 0.3)';
+            ctx.fillRect(0, 0, width, height);
+
+            // Smooth speed transition
+            globalSpeed += (targetSpeed - globalSpeed) * 0.05;
+
+            // Sort tiles by Z index for proper rendering order (back to front)
+            tiles.sort((a, b) => b.z - a.z);
+
+            tiles.forEach(tile => {
+                tile.update(globalSpeed);
+                tile.draw(ctx, width, height);
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+
+        // --- Signal Python launcher that user wants to start ---
+        function signalReady() {
+            fetch('/ready').catch(function() {});
+        }
+        document.addEventListener('keydown', signalReady);
+        document.addEventListener('click', signalReady);
+    </script>
+</body>
+</html>

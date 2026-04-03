@@ -1,0 +1,14 @@
+{
+    "grid": null,
+    "grid2": null,
+    "found_words": null,
+    "remaining_words": null,
+    "total_score": null,
+    "word_length_min": null,
+    "test_grid": null,
+    "selected_positions": null,
+    "current_word": null,
+    "wordcomplete": null,
+    "dice_grid": null,
+    "letter_usage": null
+}

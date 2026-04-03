@@ -1,0 +1,37 @@
+[project]
+name = "Wordiculum"
+version = "0.4.0"  # This should be your main version
+description = "Experiment with Words"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    "flet==0.83.0",
+    "flet-audio==0.83.0"
+]
+
+[tool.flet]
+org = "com.gubbins_inc"
+product = "Wordiculum"
+company = "gubbins_inc"
+copyright = "built by Gordon Smith, no copyright ownership asserted"
+
+[tool.flet.app]
+path = "src"
+
+[tool.flet.android]
+package-name = "com.gubbins_inc.wordiculum"
+version-code = "29"  # This should match your build number
+min-sdk-version = "22"
+target-sdk-version = "33"
+permissions = ["INTERNET"]
+
+[tool.flet.assets]
+include = ["assets/**"]
+
+[tool.flet.android.signing]
+# store and key passwords can be passed with `--android-signing-key-store-password`
+# and `--android-signing-key-password` options or
+# FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD
+# and FLET_ANDROID_SIGNING_KEY_PASSWORD environment variables.
+key_store = "wordiculum-release-key.jks" # --android-signing-key-store
+key_alias = "wordiculum-release"
