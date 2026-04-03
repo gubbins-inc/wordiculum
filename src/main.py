@@ -4696,6 +4696,94 @@ async def main(page: ft.Page):
             on_click=lambda e, r=row, c=col: maze_tile_clicked(r, c),
         )
 
+    def _maze_tile_dims() -> tuple[int, int]:
+        """
+        Calculate maze tile width and height from current page dimensions.
+        tile_w = page_width / 12 columns
+        tile_h = available_height / 6 rows
+        """
+        tile_w = max(60, int(game.gridstates.true_page_width / MAZE_GRID_WIDTH))
+        chrome_h = 230  # header ~60 + turn counter ~50 + input row ~70 + margins ~50
+        available_h = max(300, game.gridstates.true_page_height - chrome_h)
+        tile_h = max(40, int(available_h / MAZE_GRID_HEIGHT))
+        return tile_w, tile_h
+
+    def update_maze_grid():
+        """
+        Re-render the full 12x6 maze grid into maze_grid_view.
+        Reads maze_state for current_tile, exit_tile, selected path, and cursor.
+        """
+        mg = maze_state["game"]
+        if mg is None or not mg.grid:
+            return
+
+        tile_w, tile_h = _maze_tile_dims()
+        sel_set = set(tuple(p) for p in maze_state["selected"])
+        cursor = maze_state["cursor"]
+
+        rows = []
+        for row_idx, grid_row in enumerate(mg.grid):
+            tiles = []
+            for col_idx, letter in enumerate(grid_row):
+                pos = (row_idx, col_idx)
+                tile = create_maze_tile(
+                    letter, row_idx, col_idx,
+                    tile_w=tile_w,
+                    tile_h=tile_h,
+                    is_player=(pos == mg.current_tile),
+                    is_exit=(pos == mg.exit_tile),
+                    is_selected=(pos in sel_set and pos != mg.current_tile),
+                    is_cursor=(pos == cursor),
+                )
+                tiles.append(tile)
+            rows.append(ft.Row(controls=tiles, spacing=4, tight=True))
+
+        maze_grid_view.controls = rows
+        maze_grid_view.update()
+
+    def _maze_update_input_display():
+        """Update the word input display text from the current selected path."""
+        mg = maze_state["game"]
+        if mg is None:
+            maze_input_display.value = ""
+            return
+        letters = "".join(
+            mg.grid[r][c].replace("*", "Qu").upper()
+            for r, c in maze_state["selected"]
+        )
+        maze_input_display.value = letters
+
+    def maze_tile_clicked(row: int, col: int):
+        """
+        Handle a tap on a maze tile.
+        Adds the tile to the path if adjacent to the current tip and not already in path.
+        """
+        sel = maze_state["selected"]
+        if not sel:
+            return
+        tip_r, tip_c = sel[-1]
+        pos = (row, col)
+
+        # Ignore: already somewhere in the path
+        if pos in [tuple(p) for p in sel]:
+            return
+
+        # Must be adjacent to the current tip
+        neighbors = {
+            p for p, _ in get_adjacent_positions(
+                tip_r, tip_c,
+                grid_size=MAZE_GRID_WIDTH,
+                grid_height=MAZE_GRID_HEIGHT,
+            )
+        }
+        if pos not in neighbors:
+            return
+
+        sel.append(pos)
+        _maze_update_input_display()
+        update_maze_grid()
+        page.update()
+
     def update_grid(grid_view, game_grid, dice_grid=None, highlighted_positions=None, selected_positions=None, path=None, highlighted_start=None, pinkbubbles=False, valid_next=None, bigarrows=False, opacity_level: float = 1.0, cursor_position=None):
         """Update the visual grid display with directional indicators."""
 
