@@ -20,6 +20,7 @@ from config import (
     WORDNET_PATH, BLITZTIMER, RUSHTIME, RUSH_MULTIPLIER, HINT_THRESHOLD,
     TIMEOUTLIMIT, MIN_DIM, FALLBACK_WIDTH, FALLBACK_HEIGHT, TILE_DIMS, TILE_DIM_FACTOR,
     PINK_MEDAL, PURPLE_MEDAL, GOLD_MEDAL, DIRECTION_ARROWS, DEFAULT_SETTINGS, AUDIO_ENABLED,
+    MAZE_GRID_WIDTH, MAZE_GRID_HEIGHT,
 )
 from game_logic import (
     TrieNode, Trie, WordiculumGame, lookup_wordnet, fetch_definition,
@@ -1651,6 +1652,8 @@ async def main(page: ft.Page):
 
     def open_maze_pagelet():
         """Show the maze pagelet, hide main game UI."""
+        if sidebar.visible:
+            toggle_sidebar()
         main_content.visible = False
         maze_pagelet.visible = True
         page.update()
