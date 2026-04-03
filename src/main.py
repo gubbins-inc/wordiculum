@@ -526,6 +526,7 @@ async def main(page: ft.Page):
         "selected": [],        # list of (row, col) — current path; [0] is always current_tile
         "cursor": None,        # (row, col) controller cursor, or None
         "par_task": None,      # asyncio.Task for background bfs_optimal
+        "history": [],         # list of (row, col) — previous current_tile positions for retreat
     }
 
     # Set initial page dimensions
@@ -1587,10 +1588,20 @@ async def main(page: ft.Page):
                 ft.Row(
                     controls=[
                         ft.Text("Maze Mode", size=22, weight=ft.FontWeight.BOLD),
-                        ft.IconButton(
-                            icon=ft.Icons.CLOSE,
-                            tooltip="Quit maze",
-                            on_click=lambda e: close_maze_pagelet(),
+                        ft.Row(
+                            controls=[
+                                ft.IconButton(
+                                    icon=ft.Icons.REFRESH,
+                                    tooltip="Restart maze",
+                                    on_click=lambda e: page.run_task(new_maze_game),
+                                ),
+                                ft.IconButton(
+                                    icon=ft.Icons.CLOSE,
+                                    tooltip="Quit maze",
+                                    on_click=lambda e: close_maze_pagelet(),
+                                ),
+                            ],
+                            spacing=0,
                         ),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1610,7 +1621,7 @@ async def main(page: ft.Page):
                     controls=[
                         ft.IconButton(
                             icon=ft.Icons.UNDO,
-                            tooltip="Undo last tile",
+                            tooltip="Undo last tile in current path",
                             on_click=lambda e: maze_undo(),
                         ),
                         ft.Container(
@@ -1621,6 +1632,11 @@ async def main(page: ft.Page):
                         ft.ElevatedButton(
                             "Submit",
                             on_click=lambda e: page.run_task(check_maze_move),
+                        ),
+                        ft.ElevatedButton(
+                            "Retreat +1",
+                            tooltip="Go back one move (+1 turn penalty)",
+                            on_click=lambda e: maze_retreat(),
                         ),
                     ],
                     alignment=ft.MainAxisAlignment.CENTER,
@@ -1655,6 +1671,7 @@ async def main(page: ft.Page):
         if sidebar.visible:
             toggle_sidebar()
         main_content.visible = False
+        right_stuff.visible = False
         maze_pagelet.visible = True
         page.update()
         page.run_task(new_maze_game)
@@ -1667,8 +1684,10 @@ async def main(page: ft.Page):
         maze_state["game"] = None
         maze_state["selected"] = []
         maze_state["cursor"] = None
+        maze_state["history"] = []
         maze_pagelet.visible = False
         main_content.visible = True
+        right_stuff.visible = True
         on_resize(None)
         page.update()
 
@@ -1680,6 +1699,26 @@ async def main(page: ft.Page):
             _maze_update_input_display()
             update_maze_grid()
             page.update()
+
+    def maze_retreat():
+        """Go back one completed move, costing 1 extra turn."""
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        history = maze_state["history"]
+        if not history:
+            show_snack(page, "No previous move to retreat to.")
+            return
+        mg.current_tile = history.pop()
+        mg.turns_taken += 1
+        maze_state["selected"] = [mg.current_tile]
+        maze_state["cursor"] = mg.current_tile
+        _maze_update_input_display()
+        update_maze_grid()
+        best_str = f"{mg.optimal_turns}" if mg.optimal_turns is not None else "—"
+        maze_turn_display.value = f"Turns: {mg.turns_taken}  |  Best: {best_str}"
+        show_snack(page, f"Retreated — turn {mg.turns_taken}")
+        page.update()
 
     def on_input_change(e):
         """
@@ -6103,6 +6142,7 @@ async def main(page: ft.Page):
         maze_state["selected"] = []
         maze_state["cursor"] = None
         maze_state["game"] = None
+        maze_state["history"] = []
         maze_turn_display.value = "Turns: 0  |  Best: —"
         maze_input_display.value = ""
         maze_grid_view.controls = []
@@ -6180,7 +6220,8 @@ async def main(page: ft.Page):
             page.update()
             return
 
-        # Valid move — advance player
+        # Valid move — push to history and advance player
+        maze_state["history"].append(mg.current_tile)
         mg.current_tile = path[-1]
         maze_state["selected"] = [mg.current_tile]
         maze_state["cursor"] = mg.current_tile
@@ -6192,6 +6233,11 @@ async def main(page: ft.Page):
 
         if mg.is_win():
             await show_maze_win()
+            return
+
+        # Check for dead end
+        if not mg.get_moves_from(mg.current_tile):
+            show_snack(page, "Dead end! No valid moves from here. Retreat (+1 turn) or Restart.")
 
     async def show_maze_win():
         """
