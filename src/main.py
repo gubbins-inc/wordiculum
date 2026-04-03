@@ -44,6 +44,7 @@ from ui_helpers import (
     adjust_theme_shade, get_adjacent_positions, word_to_circles,
     case_insensitive_replace, close_snack, filter_found_words,
 )
+from maze_logic import MazeGame
 
 
 def show_snack(page, text=None, bgcolor=None, content=None, bold=True, size=14, **kwargs):
@@ -517,6 +518,14 @@ async def main(page: ft.Page):
     # Controller/gamepad navigation state.
     # 'active' shows the cursor; first arrow key press activates it.
     controller_cursor = {"active": False, "row": 1, "col": 1}
+
+    # Maze mode state
+    maze_state = {
+        "game": None,          # MazeGame instance, created fresh per game
+        "selected": [],        # list of (row, col) — current path; [0] is always current_tile
+        "cursor": None,        # (row, col) controller cursor, or None
+        "par_task": None,      # asyncio.Task for background bfs_optimal
+    }
 
     # Set initial page dimensions
     game.gridstates.true_page_width = page_width
@@ -4633,6 +4642,59 @@ async def main(page: ft.Page):
         winning3.update()
         winning2.update()
         winning.update()
+
+    def create_maze_tile(letter: str, row: int, col: int,
+                         tile_w: int = 120, tile_h: int = 100,
+                         is_player: bool = False,
+                         is_exit: bool = False,
+                         is_selected: bool = False,
+                         is_cursor: bool = False) -> ft.Container:
+        """
+        Render a single maze tile.
+
+        Visual states (applied in priority order):
+          is_player   -> blue  (player's current position)
+          is_exit     -> green (destination)
+          is_selected -> amber (tile is in current word path)
+          plain       -> theme-appropriate grey
+          is_cursor   -> white border ring (controller cursor, combinable with any state)
+        """
+        if is_player:
+            bgcolor = ft.Colors.BLUE_400
+            text_color = ft.Colors.WHITE
+        elif is_exit:
+            bgcolor = ft.Colors.GREEN_500
+            text_color = ft.Colors.WHITE
+        elif is_selected:
+            bgcolor = ft.Colors.AMBER_400
+            text_color = ft.Colors.BLACK
+        else:
+            if page.theme_mode == ft.ThemeMode.DARK:
+                bgcolor = ft.Colors.BLUE_GREY_700
+                text_color = ft.Colors.WHITE
+            else:
+                bgcolor = ft.Colors.BLUE_GREY_100
+                text_color = ft.Colors.BLACK
+
+        border = ft.border.all(3, ft.Colors.WHITE) if is_cursor else None
+        display_letter = letter.replace("*", "Qu").upper()
+
+        return ft.Container(
+            content=ft.Text(
+                display_letter,
+                size=max(10, int(tile_w * 0.28)),
+                weight=ft.FontWeight.BOLD,
+                color=text_color,
+                text_align=ft.TextAlign.CENTER,
+            ),
+            width=tile_w,
+            height=tile_h,
+            bgcolor=bgcolor,
+            border_radius=tile_h * 0.5,
+            border=border,
+            alignment=ft.alignment.center,
+            on_click=lambda e, r=row, c=col: maze_tile_clicked(r, c),
+        )
 
     def update_grid(grid_view, game_grid, dice_grid=None, highlighted_positions=None, selected_positions=None, path=None, highlighted_start=None, pinkbubbles=False, valid_next=None, bigarrows=False, opacity_level: float = 1.0, cursor_position=None):
         """Update the visual grid display with directional indicators."""
