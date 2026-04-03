@@ -5006,6 +5006,97 @@ async def main(page: ft.Page):
         on_input_change(None)
         refresh_cursor()
 
+    def handle_maze_keyboard(e: ft.KeyboardEvent):
+        """
+        Handle all keyboard/controller input while the maze pagelet is active.
+
+        Cursor is always on the tip of the current path (maze_state["cursor"]).
+        Arrow keys move the cursor to an adjacent tile in that direction from the tip.
+        """
+        mg = maze_state["game"]
+        if mg is None:
+            return
+
+        key = e.key
+        sel = maze_state["selected"]
+
+        # ── Escape: cancel path back to current tile ───────────────────────────
+        if key in ("Escape", "Game Button B"):
+            if len(sel) > 1:
+                maze_state["selected"] = [mg.current_tile]
+                maze_state["cursor"] = mg.current_tile
+                _maze_update_input_display()
+                update_maze_grid()
+                page.update()
+            return
+
+        # ── Delete/Backspace: undo last tile ───────────────────────────────────
+        if key in ("Delete", "Backspace", "Game Button X"):
+            maze_undo()
+            if maze_state["selected"]:
+                maze_state["cursor"] = maze_state["selected"][-1]
+                update_maze_grid()
+                page.update()
+            return
+
+        # ── Enter: confirm cursor tile or submit ───────────────────────────────
+        if key in ("Enter", "Game Button A", "F6"):
+            cursor = maze_state["cursor"]
+            if cursor is None:
+                return
+            tip = sel[-1] if sel else None
+            if cursor == tip:
+                # Second Enter on tip = submit
+                page.run_task(check_maze_move)
+            else:
+                # Cursor is a neighbor — add it to path (same logic as maze_tile_clicked)
+                maze_tile_clicked(cursor[0], cursor[1])
+                maze_state["cursor"] = maze_state["selected"][-1]
+                update_maze_grid()
+                page.update()
+            return
+
+        # ── Arrow keys: move cursor directionally from path tip ────────────────
+        delta_map = {
+            "Arrow Up":    (-1,  0),
+            "Arrow Down":  ( 1,  0),
+            "Arrow Left":  ( 0, -1),
+            "Arrow Right": ( 0,  1),
+        }
+        if key not in delta_map:
+            return
+
+        dr, dc = delta_map[key]
+        cursor = maze_state["cursor"]
+        if cursor is None:
+            maze_state["cursor"] = mg.current_tile
+            cursor = mg.current_tile
+
+        nr, nc = cursor[0] + dr, cursor[1] + dc
+
+        # Clamp to grid bounds
+        if not (0 <= nr < MAZE_GRID_HEIGHT and 0 <= nc < MAZE_GRID_WIDTH):
+            return
+
+        # Only allow moving to tiles adjacent to the path tip
+        tip = sel[-1] if sel else mg.current_tile
+        neighbors = {
+            p for p, _ in get_adjacent_positions(
+                tip[0], tip[1],
+                grid_size=MAZE_GRID_WIDTH,
+                grid_height=MAZE_GRID_HEIGHT,
+            )
+        }
+        # The cursor can also stay on the tip itself
+        neighbors.add(tip)
+
+        if (nr, nc) not in neighbors:
+            return
+
+        maze_state["cursor"] = (nr, nc)
+        update_maze_grid()
+        page.update()
+
     def on_controller_key(e: ft.KeyboardEvent):
         """
         Handle keyboard / gamepad input for cursor-based grid navigation.
@@ -5026,6 +5117,11 @@ async def main(page: ft.Page):
         the word input text field.
         Use Steam Input (added as non-Steam game) to map controller buttons.
         """
+        # Maze mode intercepts all keyboard input when the pagelet is active
+        if maze_pagelet.visible:
+            handle_maze_keyboard(e)
+            return
+
         key = e.key
 
         # Helper: is any dialog overlay currently open?
