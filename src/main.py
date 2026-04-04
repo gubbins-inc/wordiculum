@@ -519,6 +519,8 @@ async def main(page: ft.Page):
     # Controller/gamepad navigation state.
     # 'active' shows the cursor; first arrow key press activates it.
     controller_cursor = {"active": False, "row": 1, "col": 1}
+    sidebar_nav = {"focus": 0}   # sidebar D-pad focus index (active when sidebar.visible)
+    dialog_nav  = {"focus": 0}   # playstyle dialog D-pad focus index
 
     # Maze mode state
     maze_state = {
@@ -5442,6 +5444,9 @@ async def main(page: ft.Page):
         update_maze_grid()
         page.update()
 
+    def _sidebar_update_focus():
+        pass  # stub — fully implemented in Task 7
+
     def on_controller_key(e: ft.KeyboardEvent):
         """
         Handle keyboard / gamepad input for cursor-based grid navigation.
@@ -5487,6 +5492,18 @@ async def main(page: ft.Page):
             # Fall through to in-game backtrack logic below
 
         # ── Global shortcuts (work regardless of controller-mode active flag) ─
+        if key in ("F1",):
+            toggle_sidebar()
+            if sidebar.visible:
+                sidebar_nav["focus"] = 0
+                _sidebar_update_focus()
+            page.update()
+            return
+
+        if key in ("F9",):
+            toggle_scores_pagelet(None)
+            return
+
         if key in ("F3", "Game Button Left1"):
             # Settings – only accessible when no game is running (mirrors UI)
             if not game.state:
