@@ -1746,6 +1746,9 @@ async def main(page: ft.Page):
         maze_state["history"] = []
         maze_state["solution_viewing"] = False
         maze_state["solution_step"] = 0
+        maze_state["dialog_open"] = False
+        maze_state["dialog_buttons"] = []
+        maze_state["dialog_focus"] = 1
         maze_gameplay_row.visible = True
         maze_solution_row.visible = False
         maze_pagelet.visible = False
@@ -6430,6 +6433,9 @@ async def main(page: ft.Page):
         maze_state["history"] = []
         maze_state["solution_viewing"] = False
         maze_state["solution_step"] = 0
+        maze_state["dialog_open"] = False
+        maze_state["dialog_buttons"] = []
+        maze_state["dialog_focus"] = 1
         maze_gameplay_row.visible = True
         maze_solution_row.visible = False
         maze_turn_display.value = "Turns: 0  |  Best: —"
