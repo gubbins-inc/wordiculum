@@ -5084,6 +5084,50 @@ async def main(page: ft.Page):
         )
         maze_input_display.value = letters
 
+    _MAZE_BTN_LABELS = ["UNDO", "SUBMIT", "RETREAT +1", "RESTART", "SHUFFLE", "QUIT"]
+
+    def _maze_btn_refs():
+        return [
+            maze_undo_btn, maze_submit_btn, maze_retreat_btn,
+            maze_restart_btn, maze_shuffle_btn, maze_quit_btn,
+        ]
+
+    def _maze_btn_update_focus():
+        """Highlight the focused button and update the input display label."""
+        idx = maze_state["btn_focus"]
+        for i, btn in enumerate(_maze_btn_refs()):
+            btn.bgcolor = ft.Colors.PRIMARY if i == idx else None
+            btn.update()
+        maze_input_display.value = f"\u25ba {_MAZE_BTN_LABELS[idx]} \u25c4"
+        maze_input_display.update()
+
+    def _maze_btn_clear_focus():
+        """Remove all button highlights and restore the word path display."""
+        for btn in _maze_btn_refs():
+            btn.bgcolor = None
+            btn.update()
+        _maze_update_input_display()
+        maze_input_display.update()
+
+    def _maze_btn_activate():
+        """Activate the currently focused button and exit button mode."""
+        idx = maze_state["btn_focus"]
+        maze_state["btn_mode"] = False
+        _maze_btn_clear_focus()
+        if idx == 0:
+            maze_undo()
+            page.update()
+        elif idx == 1:
+            page.run_task(check_maze_move)
+        elif idx == 2:
+            maze_retreat()
+        elif idx == 3:
+            restart_maze_game()
+        elif idx == 4:
+            page.run_task(new_maze_game)
+        elif idx == 5:
+            close_maze_pagelet()
+
     def maze_tile_clicked(row: int, col: int):
         """
         Handle a tap on a maze tile.
