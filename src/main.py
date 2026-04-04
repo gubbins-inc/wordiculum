@@ -3566,7 +3566,19 @@ async def main(page: ft.Page):
     sidebar_backup_container = ft.Container(content=sidebar_backup_btn, margin=2,
                                             padding=ft.Padding.only(left=5, right=5))
     sidebar_restore_container = ft.Container(content=sidebar_restore_btn, margin=2,
-                                             padding=ft.Padding.only(left=5, right=5, bottom=75))
+                                             padding=ft.Padding.only(left=5, right=5))
+    sidebar_close_btn = ft.ElevatedButton(
+        "Close",
+        icon=ft.Icons.CLOSE,
+        on_click=lambda e: toggle_sidebar(),
+        style=ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT),
+    )
+    sidebar_close_container = ft.Container(
+        content=sidebar_close_btn,
+        margin=2,
+        padding=ft.Padding.only(left=5, right=5, bottom=75),
+        alignment=ft.Alignment(0, 0),
+    )
 
     # Set up theme-related values
     adjusted_color = base_color  # Will be adjusted in adjust_theme_shade function
@@ -3594,6 +3606,7 @@ async def main(page: ft.Page):
     game_modes_container.key      = "sb_14"
     sidebar_backup_container.key  = "sb_15"
     sidebar_restore_container.key = "sb_16"
+    sidebar_close_container.key   = "sb_17"
 
     SIDEBAR_ITEMS = [
         {"key": "sb_0",  "container": switch_container,          "type": "toggle",
@@ -3632,6 +3645,8 @@ async def main(page: ft.Page):
          "action": lambda: page.run_task(backup_game_state)},
         {"key": "sb_16", "container": sidebar_restore_container, "type": "button",
          "action": lambda: page.run_task(restore_game_state)},
+        {"key": "sb_17", "container": sidebar_close_container,   "type": "button",
+         "action": lambda: toggle_sidebar()},
     ]
 
     # Main sidebar container to hold all options and controls
@@ -3665,6 +3680,7 @@ async def main(page: ft.Page):
                         font_family="headersfont"),
                 sidebar_backup_container,   # Backup functionality
                 sidebar_restore_container,  # Restore functionality
+                sidebar_close_container,    # Close sidebar
             ],
             width=sidebarwidthval,  # Width based on screen size
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
