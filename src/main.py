@@ -530,7 +530,7 @@ async def main(page: ft.Page):
         "solution_viewing": False,  # True when stepping through the solution path
         "solution_step": 0,         # current step index in solution_path
         "btn_mode": False,       # True when button-focus mode is active
-        "btn_focus": 0,          # index into MAZE_BTN_ORDER (0-5)
+        "btn_focus": 0,          # index into _MAZE_BTN_LABELS (0-5)
         "dialog_open": False,    # True while win result dialog is visible
         "dialog_focus": 1,       # index into maze_state["dialog_buttons"]
         "dialog_buttons": [],    # ft.TextButton refs set by show_maze_win
@@ -5116,7 +5116,6 @@ async def main(page: ft.Page):
         _maze_btn_clear_focus()
         if idx == 0:
             maze_undo()
-            page.update()
         elif idx == 1:
             page.run_task(check_maze_move)
         elif idx == 2:
