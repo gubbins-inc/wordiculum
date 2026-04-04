@@ -3017,11 +3017,28 @@ async def main(page: ft.Page):
     # UI elements for game mode selection
     game_mode_text = ft.Text()  # Text to display current game mode
     game_mode_detail = ft.Text()  # Text to display game mode details
-    game_mode_select = ft.RadioGroup(content=ft.Column([
-        ft.Radio(value="Classic", label="Classic"),
-        ft.Radio(value="Blitz", label="Blitz"),
-        ft.Radio(value="Rush", label="Rush"),
-        ft.Radio(value="Maze", label="Maze")]), on_change=radiogroup_changed)
+    radio_container_classic = ft.Container(content=ft.Radio(value="Classic", label="Classic"), padding=4)
+    radio_container_blitz   = ft.Container(content=ft.Radio(value="Blitz",   label="Blitz"),   padding=4)
+    radio_container_rush    = ft.Container(content=ft.Radio(value="Rush",    label="Rush"),    padding=4)
+    radio_container_maze    = ft.Container(content=ft.Radio(value="Maze",    label="Maze"),    padding=4)
+
+    _DIALOG_MODE_KEYS = ["Classic", "Blitz", "Rush", "Maze"]
+    _DIALOG_RADIO_CONTAINERS = [
+        radio_container_classic,
+        radio_container_blitz,
+        radio_container_rush,
+        radio_container_maze,
+    ]
+
+    game_mode_select = ft.RadioGroup(
+        content=ft.Column([
+            radio_container_classic,
+            radio_container_blitz,
+            radio_container_rush,
+            radio_container_maze,
+        ]),
+        on_change=radiogroup_changed,
+    )
 
     # Dialog for selecting game play style
     playstyle_dialog = ft.AlertDialog(
@@ -3052,6 +3069,7 @@ async def main(page: ft.Page):
         if playstyle_dialog not in page.overlay:
             page.overlay.append(playstyle_dialog)
         playstyle_dialog.open = True
+        dialog_nav["focus"] = 0
         page.update()
 
     def close_playstyle_dialog():
@@ -5556,6 +5574,50 @@ async def main(page: ft.Page):
                     sl.update()
                     page.update()
 
+    def _dialog_nav_update_focus():
+        """Highlight the focused radio in the playstyle dialog."""
+        idx = dialog_nav["focus"]
+        for i, c in enumerate(_DIALOG_RADIO_CONTAINERS):
+            c.bgcolor = ft.Colors.PRIMARY_CONTAINER if i == idx else None
+            c.update()
+        # Preview mode description without triggering radiogroup_changed
+        mode_descriptions = {
+            "Classic": classic_txt,
+            "Blitz":   blitz_txt,
+            "Rush":    rush_txt,
+            "Maze":    "Navigate a 12×6 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+        }
+        mode = _DIALOG_MODE_KEYS[idx]
+        game_mode_text.value = f"Game mode chosen:  {mode}"
+        game_mode_detail.value = mode_descriptions[mode]
+        game_mode_text.update()
+        game_mode_detail.update()
+
+    def _dialog_nav_confirm():
+        """Confirm the focused mode selection, bypassing radiogroup_changed's on_change."""
+        mode = _DIALOG_MODE_KEYS[dialog_nav["focus"]]
+        game_mode_select.value = mode
+        if mode == "Maze":
+            close_playstyle_dialog()
+            open_maze_pagelet()
+        else:
+            close_playstyle_dialog()
+            if mode == "Classic":
+                game.settings.playstyle = 0
+                imgtitle.src = "wordiculumsmall.png"
+                deliver_medals()
+            elif mode == "Blitz":
+                game.settings.playstyle = 1
+                hint_visualiser.value = 1
+                imgtitle.src = "wordiculumblitzsmall.png"
+                deliver_medals(True)
+            elif mode == "Rush":
+                game.settings.playstyle = 2
+                hint_visualiser.value = 1
+                imgtitle.src = "wordiculumrushsmall.png"
+                deliver_medals(True)
+            page.update()
+
     def on_controller_key(e: ft.KeyboardEvent):
         """
         Handle keyboard / gamepad input for cursor-based grid navigation.
@@ -5563,18 +5625,26 @@ async def main(page: ft.Page):
         Suggested Xbox / generic controller mapping (Windows/Linux)
         ──────────────────────────────────────────────────────────────────────
         D-pad / Arrow keys   Move cursor  (first press activates controller mode)
+                             Sidebar open: navigate sidebar items
+                             Playstyle dialog open: cycle radio options
         A  / F6              Select tile at cursor
+                             Sidebar open: activate focused item
+                             Playstyle dialog open: confirm selection
         B  / Escape          Backtrack one tile  (or close dialog / deactivate cursor)
+                             Sidebar open: close sidebar
         X  / F7              Clear entire selection
-        Y  / F8              Submit current word
+        Y  / F8              Submit word (Classic)
+        LT / F1              Open / close sidebar (navigable with D-pad)
+        LB / F3              Open / close Settings dialog
+        RT / F9              Open / close Scores pagelet
         RB / F2              Hint  (Classic mode, ≥77% completion)
-        LB / F3              Open / close Settings
         Start / F4           New Game  (idle)  |  End Game  (active)
-        Back  / F5           Open / close Play Style dialog
+        Back  / F5           Open / close Play Style dialog (navigable with D-pad)
         ──────────────────────────────────────────────────────────────────────
-        F6/F7/F8 are used (not Enter/Delete/Space) to avoid conflicts with
-        the word input text field.
-        Use Steam Input (added as non-Steam game) to map controller buttons.
+        Maze mode: Y/F8 enters button-focus mode (D-pad cycles buttons, A activates)
+        ──────────────────────────────────────────────────────────────────────
+        Steam Input mapping: add as non-Steam game, map LT→F1, RT→F9.
+        F6/F7/F8 avoid conflicts with the word input text field.
         """
         # Maze mode intercepts all keyboard input when the pagelet is active
         if maze_pagelet.visible:
@@ -5592,6 +5662,21 @@ async def main(page: ft.Page):
                 _sidebar_activate()
             elif key in ("Arrow Up", "Arrow Down", "Arrow Left", "Arrow Right"):
                 _sidebar_nav_key(key)
+            return
+
+        # Playstyle dialog navigation
+        if getattr(playstyle_dialog, "open", False):
+            if key in ("Arrow Up", "Arrow Down"):
+                n = len(_DIALOG_MODE_KEYS)
+                delta = -1 if key == "Arrow Up" else 1
+                dialog_nav["focus"] = (dialog_nav["focus"] + delta) % n
+                _dialog_nav_update_focus()
+                page.update()
+            elif key in ("Enter", "Game Button A", "F6"):
+                _dialog_nav_confirm()
+            elif key in ("Escape", "Game Button B"):
+                close_playstyle_dialog()
+                page.update()
             return
 
         # Helper: is any dialog overlay currently open?
