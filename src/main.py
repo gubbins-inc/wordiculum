@@ -1596,19 +1596,23 @@ async def main(page: ft.Page):
     )
     maze_grid_view = ft.Column(controls=[], spacing=4, tight=True)
 
+    _no_focus_overlay = ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT)
     maze_undo_btn = ft.IconButton(
         icon=ft.Icons.UNDO,
         tooltip="Undo last tile in current path",
         on_click=lambda e: maze_undo(),
+        style=_no_focus_overlay,
     )
     maze_submit_btn = ft.ElevatedButton(
         "Submit",
         on_click=lambda e: page.run_task(check_maze_move),
+        style=_no_focus_overlay,
     )
     maze_retreat_btn = ft.ElevatedButton(
         "Retreat +1",
         tooltip="Go back one move (+1 turn penalty)",
         on_click=lambda e: maze_retreat(),
+        style=_no_focus_overlay,
     )
 
     maze_gameplay_row = ft.Row(
@@ -1659,16 +1663,19 @@ async def main(page: ft.Page):
         icon=ft.Icons.REPLAY,
         tooltip="Restart (same grid)",
         on_click=lambda e: restart_maze_game(),
+        style=_no_focus_overlay,
     )
     maze_shuffle_btn = ft.IconButton(
         icon=ft.Icons.SHUFFLE,
         tooltip="New map",
         on_click=lambda e: page.run_task(new_maze_game),
+        style=_no_focus_overlay,
     )
     maze_quit_btn = ft.IconButton(
         icon=ft.Icons.CLOSE,
         tooltip="Quit maze",
         on_click=lambda e: close_maze_pagelet(),
+        style=_no_focus_overlay,
     )
 
     maze_pagelet = ft.Container(
