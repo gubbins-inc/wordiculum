@@ -3544,20 +3544,10 @@ async def main(page: ft.Page):
         "Backup", on_click=lambda e: page.run_task(backup_game_state))
     sidebar_restore_btn = ft.Button(
         "Restore", on_click=lambda e: page.run_task(restore_game_state))
-    sidebar_backup_container = ft.Container(content=sidebar_backup_btn)
-    sidebar_restore_container = ft.Container(content=sidebar_restore_btn)
-    back_up_restore_container = ft.Container(
-        content=ft.Row([
-            sidebar_backup_container,
-            sidebar_restore_container,
-        ], spacing=10, alignment=ft.MainAxisAlignment.CENTER, wrap=True),
-        padding=ft.Padding.only(
-                                                    left=5,
-                                                    top = 0,
-                                                    right = 5,
-                                                    bottom = 75
-                                                ), margin=2
-    )
+    sidebar_backup_container = ft.Container(content=sidebar_backup_btn, margin=2,
+                                            padding=ft.Padding.only(left=5, right=5))
+    sidebar_restore_container = ft.Container(content=sidebar_restore_btn, margin=2,
+                                             padding=ft.Padding.only(left=5, right=5, bottom=75))
 
     # Set up theme-related values
     adjusted_color = base_color  # Will be adjusted in adjust_theme_shade function
@@ -3654,7 +3644,8 @@ async def main(page: ft.Page):
                 ft.Divider(),
                 ft.Text("Transfer Everything", size=11,
                         font_family="headersfont"),
-                back_up_restore_container,  # Backup/restore functionality
+                sidebar_backup_container,   # Backup functionality
+                sidebar_restore_container,  # Restore functionality
             ],
             width=sidebarwidthval,  # Width based on screen size
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
