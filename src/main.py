@@ -5116,6 +5116,7 @@ async def main(page: ft.Page):
         _maze_btn_clear_focus()
         if idx == 0:
             maze_undo()
+            page.update()
         elif idx == 1:
             page.run_task(check_maze_move)
         elif idx == 2:
