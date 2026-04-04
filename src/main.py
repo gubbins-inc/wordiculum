@@ -5583,6 +5583,17 @@ async def main(page: ft.Page):
 
         key = e.key
 
+        # Sidebar navigation — intercepts all keys while sidebar is open
+        if sidebar.visible:
+            if key in ("Escape", "Game Button B", "F1"):
+                toggle_sidebar()
+                page.update()
+            elif key in ("F6", "Game Button A", "Enter"):
+                _sidebar_activate()
+            elif key in ("Arrow Up", "Arrow Down", "Arrow Left", "Arrow Right"):
+                _sidebar_nav_key(key)
+            return
+
         # Helper: is any dialog overlay currently open?
         def _dialog_open():
             return (
@@ -6987,6 +6998,9 @@ async def main(page: ft.Page):
         This function changes the sidebar's visibility and updates the toggle button icon accordingly.
         """
         sidebar.visible = not sidebar.visible  # Toggle visibility
+        if sidebar.visible:
+            sidebar_nav["focus"] = 0
+            _sidebar_update_focus()
         toggle_button.icon = (
             ft.Icons.CLOSE
             if sidebar.visible
