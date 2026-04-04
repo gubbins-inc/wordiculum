@@ -5285,6 +5285,36 @@ async def main(page: ft.Page):
         key = e.key
         sel = maze_state["selected"]
 
+        # ── Button mode: F8 enters, F8/B exits, arrows cycle, A activates ─────────
+        if key in ("F8", "Game Button Y"):
+            if maze_state["btn_mode"]:
+                maze_state["btn_mode"] = False
+                _maze_btn_clear_focus()
+            else:
+                maze_state["btn_mode"] = True
+                maze_state["btn_focus"] = 0
+                _maze_btn_update_focus()
+            page.update()
+            return
+
+        if maze_state["btn_mode"]:
+            if key in ("Escape", "Game Button B"):
+                maze_state["btn_mode"] = False
+                _maze_btn_clear_focus()
+                page.update()
+            elif key == "Arrow Left":
+                maze_state["btn_focus"] = (maze_state["btn_focus"] - 1) % len(_MAZE_BTN_LABELS)
+                _maze_btn_update_focus()
+                page.update()
+            elif key == "Arrow Right":
+                maze_state["btn_focus"] = (maze_state["btn_focus"] + 1) % len(_MAZE_BTN_LABELS)
+                _maze_btn_update_focus()
+                page.update()
+            elif key in ("Enter", "Game Button A", "F6"):
+                _maze_btn_activate()
+            # swallow all other keys in button mode
+            return
+
         # ── Escape: cancel path back to current tile ───────────────────────────
         if key in ("Escape", "Game Button B"):
             if len(sel) > 1:
