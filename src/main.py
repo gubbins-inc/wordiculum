@@ -1748,6 +1748,8 @@ async def main(page: ft.Page):
         maze_state["history"] = []
         maze_state["solution_viewing"] = False
         maze_state["solution_step"] = 0
+        maze_state["btn_mode"] = False
+        maze_state["btn_focus"] = 0
         maze_state["dialog_open"] = False
         maze_state["dialog_buttons"] = []
         maze_state["dialog_focus"] = 1
@@ -5394,7 +5396,7 @@ async def main(page: ft.Page):
             elif key in ("Enter", "Game Button A", "F6"):
                 _maze_dialog_activate()
             elif key in ("Escape", "Game Button B"):
-                maze_state["dialog_focus"] = 3  # Quit
+                maze_state["dialog_focus"] = n - 1  # Quit (always last button)
                 _maze_dialog_activate()
             return
 
@@ -5681,10 +5683,8 @@ async def main(page: ft.Page):
 
         # Helper: is any dialog overlay currently open?
         def _dialog_open():
-            return (
-                getattr(settings_dialog, "open", False) or
-                getattr(playstyle_dialog, "open", False)
-            )
+            # playstyle_dialog is handled by its own guard above — never open here
+            return getattr(settings_dialog, "open", False)
 
         # ── Global: Escape closes any open dialog ────────────────────────────
         if key in ("Escape", "Game Button B"):
@@ -6665,6 +6665,8 @@ async def main(page: ft.Page):
         maze_state["history"] = []
         maze_state["solution_viewing"] = False
         maze_state["solution_step"] = 0
+        maze_state["btn_mode"] = False
+        maze_state["btn_focus"] = 0
         maze_state["dialog_open"] = False
         maze_state["dialog_buttons"] = []
         maze_state["dialog_focus"] = 1
