@@ -529,6 +529,11 @@ async def main(page: ft.Page):
         "history": [],         # list of (row, col) — previous current_tile positions for retreat
         "solution_viewing": False,  # True when stepping through the solution path
         "solution_step": 0,         # current step index in solution_path
+        "btn_mode": False,       # True when button-focus mode is active
+        "btn_focus": 0,          # index into MAZE_BTN_ORDER (0-5)
+        "dialog_open": False,    # True while win result dialog is visible
+        "dialog_focus": 1,       # index into maze_state["dialog_buttons"]
+        "dialog_buttons": [],    # ft.TextButton refs set by show_maze_win
     }
 
     # Set initial page dimensions
@@ -1589,27 +1594,31 @@ async def main(page: ft.Page):
     )
     maze_grid_view = ft.Column(controls=[], spacing=4, tight=True)
 
+    maze_undo_btn = ft.IconButton(
+        icon=ft.Icons.UNDO,
+        tooltip="Undo last tile in current path",
+        on_click=lambda e: maze_undo(),
+    )
+    maze_submit_btn = ft.ElevatedButton(
+        "Submit",
+        on_click=lambda e: page.run_task(check_maze_move),
+    )
+    maze_retreat_btn = ft.ElevatedButton(
+        "Retreat +1",
+        tooltip="Go back one move (+1 turn penalty)",
+        on_click=lambda e: maze_retreat(),
+    )
+
     maze_gameplay_row = ft.Row(
         controls=[
-            ft.IconButton(
-                icon=ft.Icons.UNDO,
-                tooltip="Undo last tile in current path",
-                on_click=lambda e: maze_undo(),
-            ),
+            maze_undo_btn,
             ft.Container(
                 content=maze_input_display,
                 expand=True,
                 alignment=ft.Alignment(0, 0),
             ),
-            ft.ElevatedButton(
-                "Submit",
-                on_click=lambda e: page.run_task(check_maze_move),
-            ),
-            ft.ElevatedButton(
-                "Retreat +1",
-                tooltip="Go back one move (+1 turn penalty)",
-                on_click=lambda e: maze_retreat(),
-            ),
+            maze_submit_btn,
+            maze_retreat_btn,
         ],
         alignment=ft.MainAxisAlignment.CENTER,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1644,6 +1653,22 @@ async def main(page: ft.Page):
         visible=False,
     )
 
+    maze_restart_btn = ft.IconButton(
+        icon=ft.Icons.REPLAY,
+        tooltip="Restart (same grid)",
+        on_click=lambda e: restart_maze_game(),
+    )
+    maze_shuffle_btn = ft.IconButton(
+        icon=ft.Icons.SHUFFLE,
+        tooltip="New map",
+        on_click=lambda e: page.run_task(new_maze_game),
+    )
+    maze_quit_btn = ft.IconButton(
+        icon=ft.Icons.CLOSE,
+        tooltip="Quit maze",
+        on_click=lambda e: close_maze_pagelet(),
+    )
+
     maze_pagelet = ft.Container(
         content=ft.Column(
             controls=[
@@ -1653,21 +1678,9 @@ async def main(page: ft.Page):
                         ft.Text("Maze Mode", size=22, weight=ft.FontWeight.BOLD),
                         ft.Row(
                             controls=[
-                                ft.IconButton(
-                                    icon=ft.Icons.REPLAY,
-                                    tooltip="Restart (same grid)",
-                                    on_click=lambda e: restart_maze_game(),
-                                ),
-                                ft.IconButton(
-                                    icon=ft.Icons.SHUFFLE,
-                                    tooltip="New map",
-                                    on_click=lambda e: page.run_task(new_maze_game),
-                                ),
-                                ft.IconButton(
-                                    icon=ft.Icons.CLOSE,
-                                    tooltip="Quit maze",
-                                    on_click=lambda e: close_maze_pagelet(),
-                                ),
+                                maze_restart_btn,
+                                maze_shuffle_btn,
+                                maze_quit_btn,
                             ],
                             spacing=0,
                         ),
@@ -5018,12 +5031,12 @@ async def main(page: ft.Page):
         """
         Calculate maze tile width and height from current page dimensions.
         tile_w = page_width / 12 columns
-        tile_h = available_height / 6 rows
+        tile_h = (available_height / 6 rows) * 2/3  — keeps all 6 rows on screen at 1080p
         """
         tile_w = max(60, int(game.gridstates.true_page_width / MAZE_GRID_WIDTH))
         chrome_h = 230  # header ~60 + turn counter ~50 + input row ~70 + margins ~50
         available_h = max(300, game.gridstates.true_page_height - chrome_h)
-        tile_h = max(40, int(available_h / MAZE_GRID_HEIGHT))
+        tile_h = max(40, int(available_h / MAZE_GRID_HEIGHT * 2 / 3))
         return tile_w, tile_h
 
     def update_maze_grid():
@@ -6323,6 +6336,7 @@ async def main(page: ft.Page):
 
             for _attempt in range(MAX_REPOSITION):
                 mg.place_start_exit()
+                assert mg.start_tile is not None and mg.exit_tile is not None
                 reachable = await asyncio.to_thread(
                     mg.bfs_reachable, mg.start_tile, mg.exit_tile
                 )
@@ -6333,6 +6347,7 @@ async def main(page: ft.Page):
 
             # Reachable - hand control to the player
             maze_state["game"] = mg
+            assert mg.current_tile is not None
             maze_state["selected"] = [mg.current_tile]
             maze_state["cursor"] = mg.current_tile
             update_maze_grid()
@@ -6341,6 +6356,7 @@ async def main(page: ft.Page):
 
             # Phase 2 - calculate optimal turns in background
             async def _calculate_par(mg=mg):
+                assert mg.start_tile is not None and mg.exit_tile is not None
                 opt = await asyncio.to_thread(
                     mg.bfs_optimal, mg.start_tile, mg.exit_tile
                 )
