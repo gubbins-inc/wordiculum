@@ -5325,6 +5325,16 @@ async def main(page: ft.Page):
                 _maze_dialog_activate()
             return
 
+        # ── Solution view navigation ──────────────────────────────────────────────
+        if maze_state["solution_viewing"]:
+            if key == "Arrow Left":
+                maze_solution_prev()
+            elif key == "Arrow Right":
+                maze_solution_next()
+            elif key in ("Enter", "Game Button A", "F6", "Escape", "Game Button B"):
+                exit_solution_view()
+            return
+
         # ── Button mode: F8 enters, F8/B exits, arrows cycle, A activates ─────────
         if key in ("F8", "Game Button Y"):
             if maze_state["btn_mode"]:
