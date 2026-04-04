@@ -3540,12 +3540,16 @@ async def main(page: ft.Page):
         page.update()
 
     # Container for backup/restore buttons
+    sidebar_backup_btn = ft.Button(
+        "Backup", on_click=lambda e: page.run_task(backup_game_state))
+    sidebar_restore_btn = ft.Button(
+        "Restore", on_click=lambda e: page.run_task(restore_game_state))
+    sidebar_backup_container = ft.Container(content=sidebar_backup_btn)
+    sidebar_restore_container = ft.Container(content=sidebar_restore_btn)
     back_up_restore_container = ft.Container(
         content=ft.Row([
-            ft.Button(
-                "Backup", on_click=lambda e: page.run_task(backup_game_state)),
-            ft.Button(
-                "Restore", on_click=lambda e: page.run_task(restore_game_state)),
+            sidebar_backup_container,
+            sidebar_restore_container,
         ], spacing=10, alignment=ft.MainAxisAlignment.CENTER, wrap=True),
         padding=ft.Padding.only(
                                                     left=5,
@@ -3562,6 +3566,64 @@ async def main(page: ft.Page):
     theme_switch.value = True if settings["theme"] == "light" else False
     switch_label.value = "Light theme" if settings["theme"] == "light" else "Dark theme"
     page.update()
+
+    # Assign keys to sidebar items so scroll_to can locate them
+    switch_container.key          = "sb_0"
+    deadletter_container.key      = "sb_1"
+    star_size_container.key       = "sb_2"
+    searchlight_container.key     = "sb_3"
+    more_settings_container.key   = "sb_4"
+    play_style_container.key      = "sb_5"
+    share_container.key           = "sb_6"
+    load_container.key            = "sb_7"
+    anim_switch_container.key     = "sb_8"
+    dicenums_switch_container.key = "sb_9"
+    altpath_switch_container.key  = "sb_10"
+    score_bubble_switch_container.key = "sb_11"
+    credits_container.key         = "sb_12"
+    focus_switch_container.key    = "sb_13"
+    game_modes_container.key      = "sb_14"
+    sidebar_backup_container.key  = "sb_15"
+    sidebar_restore_container.key = "sb_16"
+
+    SIDEBAR_ITEMS = [
+        {"key": "sb_0",  "container": switch_container,          "type": "toggle",
+         "switch": theme_switch,        "handler": lambda: theme_switch.on_change},
+        {"key": "sb_1",  "container": deadletter_container,      "type": "toggle",
+         "switch": dead_switch,         "handler": lambda: dead_switch.on_change},
+        {"key": "sb_2",  "container": star_size_container,       "type": "slider",
+         "slider": star_size_slider,    "on_change": star_size_changed,
+         "min": 1, "max": 8},
+        {"key": "sb_3",  "container": searchlight_container,     "type": "slider",
+         "slider": searchlight_slider,  "on_change": searchlight_changed,
+         "min": 0, "max": 4},
+        {"key": "sb_4",  "container": more_settings_container,   "type": "button",
+         "action": lambda: open_settings_dialog(None)},
+        {"key": "sb_5",  "container": play_style_container,      "type": "button",
+         "action": lambda: open_playstyle_dialog(None)},
+        {"key": "sb_6",  "container": share_container,           "type": "button",
+         "action": lambda: share_icon.on_click(None)},
+        {"key": "sb_7",  "container": load_container,            "type": "button",
+         "action": lambda: load_icon.on_click(None)},
+        {"key": "sb_8",  "container": anim_switch_container,     "type": "toggle",
+         "switch": do_anim_switch,      "handler": lambda: do_anim_switch.on_change},
+        {"key": "sb_9",  "container": dicenums_switch_container, "type": "toggle",
+         "switch": dicenums_switch,     "handler": lambda: dicenums_switch.on_change},
+        {"key": "sb_10", "container": altpath_switch_container,  "type": "toggle",
+         "switch": altpath_switch,      "handler": lambda: altpath_switch.on_change},
+        {"key": "sb_11", "container": score_bubble_switch_container, "type": "toggle",
+         "switch": score_bubble_switch, "handler": lambda: score_bubble_switch.on_change},
+        {"key": "sb_12", "container": credits_container,         "type": "button",
+         "action": lambda: credits_container.content.on_click(None)},
+        {"key": "sb_13", "container": focus_switch_container,    "type": "toggle",
+         "switch": focus_switch,        "handler": lambda: focus_switch.on_change},
+        {"key": "sb_14", "container": game_modes_container,      "type": "toggle",
+         "switch": game_mode_switch,    "handler": lambda: game_mode_switch.on_change},
+        {"key": "sb_15", "container": sidebar_backup_container,  "type": "button",
+         "action": lambda: page.run_task(backup_game_state)},
+        {"key": "sb_16", "container": sidebar_restore_container, "type": "button",
+         "action": lambda: page.run_task(restore_game_state)},
+    ]
 
     # Main sidebar container to hold all options and controls
     sidebar = ft.Container(
@@ -5445,7 +5507,63 @@ async def main(page: ft.Page):
         page.update()
 
     def _sidebar_update_focus():
-        pass  # stub — fully implemented in Task 7
+        """Highlight the focused sidebar item and scroll to it."""
+        idx = sidebar_nav["focus"]
+        for i, item in enumerate(SIDEBAR_ITEMS):
+            item["container"].border = (
+                ft.border.all(2, ft.Colors.PRIMARY) if i == idx else None
+            )
+            item["container"].update()
+        try:
+            sidebar.content.scroll_to(key=SIDEBAR_ITEMS[idx]["key"], duration=150)
+        except Exception:
+            pass  # scroll_to may not be supported — degrade gracefully
+
+    def _sidebar_activate():
+        """Activate the currently focused sidebar item."""
+        item = SIDEBAR_ITEMS[sidebar_nav["focus"]]
+        if item["type"] == "toggle":
+            sw = item["switch"]
+            sw.value = not sw.value
+            handler = item["handler"]()   # lambda returns the on_change callable
+            if handler is not None:
+                class _Ev:
+                    pass
+                ev = _Ev()
+                ev.control = sw
+                handler(ev)
+            sw.update()
+        elif item["type"] == "slider":
+            pass  # sliders activated via left/right, not A
+        elif item["type"] == "button":
+            item["action"]()
+
+    def _sidebar_nav_key(key: str):
+        """Route a key press to sidebar navigation."""
+        n = len(SIDEBAR_ITEMS)
+        if key == "Arrow Up":
+            sidebar_nav["focus"] = (sidebar_nav["focus"] - 1) % n
+            _sidebar_update_focus()
+            page.update()
+        elif key == "Arrow Down":
+            sidebar_nav["focus"] = (sidebar_nav["focus"] + 1) % n
+            _sidebar_update_focus()
+            page.update()
+        elif key in ("Arrow Left", "Arrow Right"):
+            item = SIDEBAR_ITEMS[sidebar_nav["focus"]]
+            if item["type"] == "slider":
+                sl = item["slider"]
+                delta = -1 if key == "Arrow Left" else 1
+                new_val = max(item["min"], min(item["max"], sl.value + delta))
+                if new_val != sl.value:
+                    sl.value = new_val
+                    class _Ev:
+                        pass
+                    ev = _Ev()
+                    ev.control = sl
+                    item["on_change"](ev)
+                    sl.update()
+                    page.update()
 
     def on_controller_key(e: ft.KeyboardEvent):
         """
