@@ -3602,9 +3602,9 @@ async def main(page: ft.Page):
         {"key": "sb_5",  "container": play_style_container,      "type": "button",
          "action": lambda: open_playstyle_dialog(None)},
         {"key": "sb_6",  "container": share_container,           "type": "button",
-         "action": lambda: share_icon.on_click(None)},
+         "action": lambda: page.run_task(share_grid)},
         {"key": "sb_7",  "container": load_container,            "type": "button",
-         "action": lambda: load_icon.on_click(None)},
+         "action": lambda: page.run_task(import_grid)},
         {"key": "sb_8",  "container": anim_switch_container,     "type": "toggle",
          "switch": do_anim_switch,      "handler": lambda: do_anim_switch.on_change},
         {"key": "sb_9",  "container": dicenums_switch_container, "type": "toggle",
@@ -3614,7 +3614,7 @@ async def main(page: ft.Page):
         {"key": "sb_11", "container": score_bubble_switch_container, "type": "toggle",
          "switch": score_bubble_switch, "handler": lambda: score_bubble_switch.on_change},
         {"key": "sb_12", "container": credits_container,         "type": "button",
-         "action": lambda: credits_container.content.on_click(None)},
+         "action": lambda: page.show_dialog(credits_view)},
         {"key": "sb_13", "container": focus_switch_container,    "type": "toggle",
          "switch": focus_switch,        "handler": lambda: focus_switch.on_change},
         {"key": "sb_14", "container": game_modes_container,      "type": "toggle",
@@ -5515,7 +5515,7 @@ async def main(page: ft.Page):
             )
             item["container"].update()
         try:
-            sidebar.content.scroll_to(key=SIDEBAR_ITEMS[idx]["key"], duration=150)
+            sidebar.content.scroll_to(key=SIDEBAR_ITEMS[idx]["key"], duration=150)  # type: ignore[union-attr]
         except Exception:
             pass  # scroll_to may not be supported — degrade gracefully
 
@@ -5528,7 +5528,7 @@ async def main(page: ft.Page):
             handler = item["handler"]()   # lambda returns the on_change callable
             if handler is not None:
                 class _Ev:
-                    pass
+                    control: object = None
                 ev = _Ev()
                 ev.control = sw
                 handler(ev)
@@ -5558,7 +5558,7 @@ async def main(page: ft.Page):
                 if new_val != sl.value:
                     sl.value = new_val
                     class _Ev:
-                        pass
+                        control: object = None
                     ev = _Ev()
                     ev.control = sl
                     item["on_change"](ev)
