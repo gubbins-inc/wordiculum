@@ -5128,6 +5128,25 @@ async def main(page: ft.Page):
         elif idx == 5:
             close_maze_pagelet()
 
+    def _maze_dialog_update_focus():
+        """Highlight the focused win-dialog button."""
+        idx = maze_state["dialog_focus"]
+        btns = maze_state["dialog_buttons"]
+        for i, btn in enumerate(btns):
+            btn.style = ft.ButtonStyle(
+                bgcolor=ft.Colors.PRIMARY_CONTAINER
+            ) if i == idx else None
+            btn.update()
+
+    def _maze_dialog_activate():
+        """Activate the currently focused win-dialog button."""
+        idx = maze_state["dialog_focus"]
+        btns = maze_state["dialog_buttons"]
+        maze_state["dialog_open"] = False
+        maze_state["dialog_buttons"] = []
+        if idx < len(btns):
+            btns[idx].on_click(None)
+
     def maze_tile_clicked(row: int, col: int):
         """
         Handle a tap on a maze tile.
@@ -5285,6 +5304,23 @@ async def main(page: ft.Page):
 
         key = e.key
         sel = maze_state["selected"]
+
+        # ── Win dialog navigation (highest priority) ─────────────────────────────
+        if maze_state["dialog_open"]:
+            n = len(maze_state["dialog_buttons"])
+            if n == 0:
+                return
+            if key in ("Arrow Left", "Arrow Right"):
+                delta = -1 if key == "Arrow Left" else 1
+                maze_state["dialog_focus"] = (maze_state["dialog_focus"] + delta) % n
+                _maze_dialog_update_focus()
+                page.update()
+            elif key in ("Enter", "Game Button A", "F6"):
+                _maze_dialog_activate()
+            elif key in ("Escape", "Game Button B"):
+                maze_state["dialog_focus"] = 3  # Quit
+                _maze_dialog_activate()
+            return
 
         # ── Button mode: F8 enters, F8/B exits, arrows cycle, A activates ─────────
         if key in ("F8", "Game Button Y"):
@@ -6517,7 +6553,7 @@ async def main(page: ft.Page):
 
         result_dialog = ft.AlertDialog(
             modal=True,
-            title=ft.Text(f"🎉 {medal}!", size=24, weight=ft.FontWeight.BOLD,
+            title=ft.Text(f"\U0001f389 {medal}!", size=24, weight=ft.FontWeight.BOLD,
                           text_align=ft.TextAlign.CENTER),
             content=ft.Column(
                 controls=[
@@ -6530,30 +6566,39 @@ async def main(page: ft.Page):
                 tight=True,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            actions=[
-                ft.TextButton("Show Solution", on_click=lambda e: (
-                    setattr(result_dialog, "open", False),
-                    page.update(),
-                    enter_solution_view(),
-                )),
-                ft.TextButton("Restart", on_click=lambda e: (
-                    setattr(result_dialog, "open", False),
-                    page.update(),
-                    restart_maze_game(),
-                )),
-                ft.TextButton("New Map", on_click=lambda e: (
-                    setattr(result_dialog, "open", False),
-                    page.update(),
-                    page.run_task(new_maze_game),
-                )),
-                ft.TextButton("Quit", on_click=lambda e: (
-                    setattr(result_dialog, "open", False),
-                    page.update(),
-                    close_maze_pagelet(),
-                )),
-            ],
             actions_alignment=ft.MainAxisAlignment.CENTER,
         )
+
+        def _close_dialog_and(action):
+            result_dialog.open = False
+            maze_state["dialog_open"] = False
+            maze_state["dialog_buttons"] = []
+            page.update()
+            action()
+
+        win_show_sol_btn = ft.TextButton(
+            "Show Solution",
+            on_click=lambda e: _close_dialog_and(enter_solution_view),
+        )
+        win_restart_btn = ft.TextButton(
+            "Restart",
+            on_click=lambda e: _close_dialog_and(restart_maze_game),
+        )
+        win_new_map_btn = ft.TextButton(
+            "New Map",
+            on_click=lambda e: _close_dialog_and(lambda: page.run_task(new_maze_game)),
+        )
+        win_quit_btn = ft.TextButton(
+            "Quit",
+            on_click=lambda e: _close_dialog_and(close_maze_pagelet),
+        )
+
+        result_dialog.actions = [win_show_sol_btn, win_restart_btn, win_new_map_btn, win_quit_btn]
+
+        maze_state["dialog_buttons"] = [win_show_sol_btn, win_restart_btn, win_new_map_btn, win_quit_btn]
+        maze_state["dialog_focus"] = 1   # default to Restart
+        maze_state["dialog_open"] = True
+        _maze_dialog_update_focus()
 
         if result_dialog not in page.overlay:
             page.overlay.append(result_dialog)
