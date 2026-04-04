@@ -3019,6 +3019,19 @@ async def main(page: ft.Page):
         radio_container_maze,
     ]
 
+    dialog_close_container = ft.Container(
+        content=ft.ElevatedButton(
+            "Close",
+            icon=ft.Icons.CLOSE,
+            on_click=lambda e: _apply_mode_and_close_dialog(),
+            style=ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT),
+        ),
+        padding=4,
+        alignment=ft.Alignment(0, 0),
+    )
+    # All 5 navigable items in the dialog (4 modes + Close)
+    _DIALOG_NAV_CONTAINERS = [*_DIALOG_RADIO_CONTAINERS, dialog_close_container]
+
     game_mode_select = ft.RadioGroup(
         content=ft.Column([
             radio_container_classic,
@@ -3041,15 +3054,12 @@ async def main(page: ft.Page):
                     game_mode_select,
                     game_mode_text,
                     game_mode_detail,
+                    dialog_close_container,
                 ],
                 spacing=10,
+                horizontal_alignment=ft.CrossAxisAlignment.END,
             ),
             width=int(round(game.gridstates.true_page_width*0.8, 0)), expand=True,),
-        actions=[
-            ft.TextButton(
-                "Close", on_click=lambda e: _apply_mode_and_close_dialog()),
-        ],
-        actions_alignment=ft.MainAxisAlignment.END,
     )
 
     def open_playstyle_dialog(e):
@@ -5592,23 +5602,24 @@ async def main(page: ft.Page):
                     page.update()
 
     def _dialog_nav_update_focus():
-        """Highlight the focused radio and sync game_mode_select.value (no mode apply yet)."""
+        """Highlight the focused item; update mode preview only for items 0–3."""
         idx = dialog_nav["focus"]
-        mode = _DIALOG_MODE_KEYS[idx]
-        game_mode_select.value = mode  # keep in sync so Close button sees D-pad selection
-        for i, c in enumerate(_DIALOG_RADIO_CONTAINERS):
+        for i, c in enumerate(_DIALOG_NAV_CONTAINERS):
             c.bgcolor = ft.Colors.PRIMARY_CONTAINER if i == idx else None
             c.update()
-        _mode_detail = {
-            "Classic": classic_txt,
-            "Blitz":   blitz_txt,
-            "Rush":    rush_txt,
-            "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
-        }
-        game_mode_text.value = f"Game mode chosen:  {mode}"
-        game_mode_detail.value = _mode_detail[mode]
-        game_mode_text.update()
-        game_mode_detail.update()
+        if idx < len(_DIALOG_MODE_KEYS):  # mode item — update preview
+            mode = _DIALOG_MODE_KEYS[idx]
+            game_mode_select.value = mode
+            _mode_detail = {
+                "Classic": classic_txt,
+                "Blitz":   blitz_txt,
+                "Rush":    rush_txt,
+                "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+            }
+            game_mode_text.value = f"Game mode chosen:  {mode}"
+            game_mode_detail.value = _mode_detail[mode]
+            game_mode_text.update()
+            game_mode_detail.update()
 
     def _apply_mode_and_close_dialog():
         """Close sidebar/pagelet, apply game_mode_select.value, close dialog."""
@@ -5696,7 +5707,7 @@ async def main(page: ft.Page):
         # Playstyle dialog navigation
         if getattr(playstyle_dialog, "open", False):
             if key in ("Arrow Up", "Arrow Down"):
-                n = len(_DIALOG_MODE_KEYS)
+                n = len(_DIALOG_NAV_CONTAINERS)
                 delta = -1 if key == "Arrow Up" else 1
                 dialog_nav["focus"] = (dialog_nav["focus"] + delta) % n
                 _dialog_nav_update_focus()
