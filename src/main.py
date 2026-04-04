@@ -1674,10 +1674,11 @@ async def main(page: ft.Page):
     maze_pagelet = ft.Container(
         content=ft.Column(
             controls=[
-                # Header row
+                # Header row: title | turns/best | action buttons
                 ft.Row(
                     controls=[
                         ft.Text("Maze Mode", size=22, weight=ft.FontWeight.BOLD),
+                        maze_turn_display,
                         ft.Row(
                             controls=[
                                 maze_restart_btn,
@@ -1688,11 +1689,6 @@ async def main(page: ft.Page):
                         ),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                ),
-                # Turn / Best counter
-                ft.Row(
-                    controls=[maze_turn_display],
-                    alignment=ft.MainAxisAlignment.CENTER,
                 ),
                 # The 12x6 grid
                 ft.Row(
@@ -2983,32 +2979,16 @@ async def main(page: ft.Page):
     settings_icon.on_click = open_settings_dialog
 
     def radiogroup_changed(e):
-        """Handle changes to game mode selection"""
-        # Update game mode text
-        game_mode_text.value = f"Game mode chosen:  {e.control.value}"
-
-        # Update game settings based on selected mode
-        if e.control.value == "Classic":
-            game_mode_detail.value = classic_txt
-            game.settings.playstyle = 0
-            imgtitle.src = "wordiculumsmall.png"
-            deliver_medals()  # Show medals in classic mode
-        elif e.control.value == "Blitz":
-            game_mode_detail.value = blitz_txt
-            game.settings.playstyle = 1
-            hint_visualiser.value = 1
-            imgtitle.src = "wordiculumblitzsmall.png"
-            deliver_medals(True)  # Hide medals in blitz mode
-        elif e.control.value == "Rush":
-            game_mode_detail.value = rush_txt
-            game.settings.playstyle = 2
-            hint_visualiser.value = 1
-            imgtitle.src = "wordiculumrushsmall.png"
-            deliver_medals(True)  # Hide medals in rush mode
-        elif e.control.value == "Maze":
-            close_playstyle_dialog()
-            open_maze_pagelet()
-            return   # skip page.update() — open_maze_pagelet handles it
+        """Update preview text when user clicks a radio — mode applied on Close."""
+        mode = e.control.value
+        game_mode_text.value = f"Game mode chosen:  {mode}"
+        _mode_detail = {
+            "Classic": classic_txt,
+            "Blitz":   blitz_txt,
+            "Rush":    rush_txt,
+            "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+        }
+        game_mode_detail.value = _mode_detail.get(mode, "")
         page.update()
 
     # Text descriptions for different game modes
@@ -3060,7 +3040,7 @@ async def main(page: ft.Page):
             width=int(round(game.gridstates.true_page_width*0.8, 0)), expand=True,),
         actions=[
             ft.TextButton(
-                "Close", on_click=lambda e: close_playstyle_dialog()),
+                "Close", on_click=lambda e: _apply_mode_and_close_dialog()),
         ],
         actions_alignment=ft.MainAxisAlignment.END,
     )
@@ -3070,8 +3050,20 @@ async def main(page: ft.Page):
         on_resize(None)
         if playstyle_dialog not in page.overlay:
             page.overlay.append(playstyle_dialog)
+        # Pre-select the currently active mode
+        _ps_map = {0: "Classic", 1: "Blitz", 2: "Rush"}
+        current_mode = "Maze" if maze_pagelet.visible else _ps_map.get(game.settings.playstyle, "Classic")
+        game_mode_select.value = current_mode
+        game_mode_text.value = f"Game mode chosen:  {current_mode}"
+        _mode_detail = {
+            "Classic": classic_txt,
+            "Blitz":   blitz_txt,
+            "Rush":    rush_txt,
+            "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+        }
+        game_mode_detail.value = _mode_detail.get(current_mode, "")
         playstyle_dialog.open = True
-        dialog_nav["focus"] = 0
+        dialog_nav["focus"] = _DIALOG_MODE_KEYS.index(current_mode) if current_mode in _DIALOG_MODE_KEYS else 0
         page.update()
 
     def close_playstyle_dialog():
@@ -5577,48 +5569,60 @@ async def main(page: ft.Page):
                     page.update()
 
     def _dialog_nav_update_focus():
-        """Highlight the focused radio in the playstyle dialog."""
+        """Highlight the focused radio and sync game_mode_select.value (no mode apply yet)."""
         idx = dialog_nav["focus"]
+        mode = _DIALOG_MODE_KEYS[idx]
+        game_mode_select.value = mode  # keep in sync so Close button sees D-pad selection
         for i, c in enumerate(_DIALOG_RADIO_CONTAINERS):
             c.bgcolor = ft.Colors.PRIMARY_CONTAINER if i == idx else None
             c.update()
-        # Preview mode description without triggering radiogroup_changed
-        mode_descriptions = {
+        _mode_detail = {
             "Classic": classic_txt,
             "Blitz":   blitz_txt,
             "Rush":    rush_txt,
-            "Maze":    "Navigate a 12×6 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+            "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
         }
-        mode = _DIALOG_MODE_KEYS[idx]
         game_mode_text.value = f"Game mode chosen:  {mode}"
-        game_mode_detail.value = mode_descriptions[mode]
+        game_mode_detail.value = _mode_detail[mode]
         game_mode_text.update()
         game_mode_detail.update()
 
-    def _dialog_nav_confirm():
-        """Confirm the focused mode selection, bypassing radiogroup_changed's on_change."""
-        mode = _DIALOG_MODE_KEYS[dialog_nav["focus"]]
-        game_mode_select.value = mode
-        if mode == "Maze":
-            close_playstyle_dialog()
-            open_maze_pagelet()
-        else:
-            close_playstyle_dialog()
-            if mode == "Classic":
-                game.settings.playstyle = 0
-                imgtitle.src = "wordiculumsmall.png"
-                deliver_medals()
-            elif mode == "Blitz":
-                game.settings.playstyle = 1
-                hint_visualiser.value = 1
-                imgtitle.src = "wordiculumblitzsmall.png"
-                deliver_medals(True)
-            elif mode == "Rush":
-                game.settings.playstyle = 2
-                hint_visualiser.value = 1
-                imgtitle.src = "wordiculumrushsmall.png"
-                deliver_medals(True)
+    def _apply_mode_and_close_dialog():
+        """Close sidebar/pagelet, apply game_mode_select.value, close dialog."""
+        mode = game_mode_select.value or "Classic"
+        _ps_map = {0: "Classic", 1: "Blitz", 2: "Rush"}
+        current_mode = "Maze" if maze_pagelet.visible else _ps_map.get(game.settings.playstyle, "Classic")
+        close_playstyle_dialog()
+        if mode == current_mode:
             page.update()
+            return
+        if sidebar.visible:
+            toggle_sidebar()
+        if maze_pagelet.visible:
+            close_maze_pagelet()
+        if mode == "Maze":
+            open_maze_pagelet()  # handles its own page.update()
+        elif mode == "Classic":
+            game.settings.playstyle = 0
+            imgtitle.src = "wordiculumsmall.png"
+            deliver_medals()
+            page.update()
+        elif mode == "Blitz":
+            game.settings.playstyle = 1
+            hint_visualiser.value = 1
+            imgtitle.src = "wordiculumblitzsmall.png"
+            deliver_medals(True)
+            page.update()
+        elif mode == "Rush":
+            game.settings.playstyle = 2
+            hint_visualiser.value = 1
+            imgtitle.src = "wordiculumrushsmall.png"
+            deliver_medals(True)
+            page.update()
+
+    def _dialog_nav_confirm():
+        """Controller A/Enter: apply the D-pad-focused mode and close dialog."""
+        _apply_mode_and_close_dialog()
 
     def on_controller_key(e: ft.KeyboardEvent):
         """
