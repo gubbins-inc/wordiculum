@@ -6876,12 +6876,12 @@ async def main(page: ft.Page):
         maze_state["dialog_buttons"] = [win_show_sol_btn, win_restart_btn, win_new_map_btn, win_quit_btn]
         maze_state["dialog_focus"] = 1   # default to Restart
         maze_state["dialog_open"] = True
-        _maze_dialog_update_focus()
 
         if result_dialog not in page.overlay:
             page.overlay.append(result_dialog)
         result_dialog.open = True
         page.update()
+        _maze_dialog_update_focus()  # buttons must be on the page before calling update()
 
     async def show_all_words(e):
         show_all_btn.disabled = True
