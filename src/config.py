@@ -46,7 +46,7 @@ MODE_NAMES = {1: "Classic", 2: "Blitz", 3: "Rush", 4: "Maze"}
 
 VERS = "0.4.0"
 
-AUDIO_ENABLED = False  # Set to True before running flet build
+AUDIO_ENABLED = True
 
 CHANGE_LOG = [
     "V.0.4.0\n",
@@ -384,12 +384,13 @@ DEFAULT_SETTINGS = {
     "show_score_bubbles": True,
     "uuid": None,
     "leaderboardoptin": False,
-    "nickname": None
+    "nickname": None,
+    "sound_on": True,
 }
 
 # Keys in DEFAULT_SETTINGS that are boolean (used for migration from string bools)
 BOOLEAN_SETTINGS_KEYS = {
     "show_max_score", "auto_focus", "find_plurals", "reveal_longest",
     "do_animations", "dead_letters", "undefined_filter", "show_dice_nums",
-    "show_alt_paths", "show_score_bubbles", "leaderboardoptin",
+    "show_alt_paths", "show_score_bubbles", "leaderboardoptin", "sound_on",
 }

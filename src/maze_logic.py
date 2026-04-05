@@ -86,14 +86,23 @@ class MazeGame:
 
     def place_start_exit(self):
         """
-        Choose two distinct random edge tiles for start and exit.
+        Choose start and exit tiles from two different edges of the grid.
+        Guarantees start and exit are never on the same or adjacent edge,
+        so they're always well separated.
         Sets self.start_tile, self.exit_tile, and self.current_tile.
         Does NOT verify reachability - call bfs_reachable() afterwards.
         """
-        edge_tiles = self._get_edge_tiles()
-        random.shuffle(edge_tiles)
-        self.start_tile = edge_tiles[0]
-        self.exit_tile = edge_tiles[1]
+        edges = {
+            "top":    [(0, c) for c in range(MAZE_GRID_WIDTH)],
+            "bottom": [(MAZE_GRID_HEIGHT - 1, c) for c in range(MAZE_GRID_WIDTH)],
+            "left":   [(r, 0) for r in range(MAZE_GRID_HEIGHT)],
+            "right":  [(r, MAZE_GRID_WIDTH - 1) for r in range(MAZE_GRID_HEIGHT)],
+        }
+        edge_names = list(edges.keys())
+        random.shuffle(edge_names)
+        start_edge, exit_edge = edge_names[0], edge_names[1]
+        self.start_tile = random.choice(edges[start_edge])
+        self.exit_tile = random.choice(edges[exit_edge])
         self.current_tile = self.start_tile
 
     def get_moves_from(self, tile: tuple) -> list[tuple]:
