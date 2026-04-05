@@ -141,14 +141,21 @@ def load_settings(filename=None):
             "assets", os.path.basename(filename))
         backup_file = f"{filename}.bak"
 
+    def _merge_defaults(s: dict) -> dict:
+        """Fill in any keys added to DEFAULT_SETTINGS since this settings file was written."""
+        for key, default in DEFAULT_SETTINGS.items():
+            s.setdefault(key, default)
+        return s
+
     # Try loading from persistent storage
     user_settings = {}
     if os.path.exists(settings_file_persistent):
         try:
             with open(settings_file_persistent, "r") as file:
                 user_settings = json.load(file)
-                if _migrate_string_bools(user_settings):
-                    save_settings(user_settings, settings_file_persistent)
+                _migrate_string_bools(user_settings)
+                _merge_defaults(user_settings)
+                save_settings(user_settings, settings_file_persistent)
                 return user_settings
         except (json.JSONDecodeError, IOError) as e:
             # Try loading from backup
@@ -157,6 +164,7 @@ def load_settings(filename=None):
                     with open(backup_file, "r") as file:
                         user_settings = json.load(file)
                         _migrate_string_bools(user_settings)
+                        _merge_defaults(user_settings)
                         save_settings(user_settings, settings_file_persistent)
                         return user_settings
                 except (json.JSONDecodeError, IOError) as e:
@@ -168,6 +176,7 @@ def load_settings(filename=None):
             with open(settings_file_assets, "r") as file:
                 user_settings = json.load(file)
                 _migrate_string_bools(user_settings)
+                _merge_defaults(user_settings)
                 save_settings(user_settings, settings_file_persistent)
                 return user_settings
         except (json.JSONDecodeError, IOError) as e:

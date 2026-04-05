@@ -6,7 +6,7 @@ players find words by connecting adjacent letters (including diagonals). Uses a 
 data structure for efficient word finding. UI built with Flet for responsive interaction.
 """
 import flet as ft
-import flet_audio as fa
+import pygame
 import random
 import os
 import json
@@ -138,6 +138,12 @@ def preload_ui():
         alignment=ft.Alignment.CENTER,
         expand=True,
     )
+
+
+# Initialise pygame mixer once at import time — before ft.app() starts the event loop
+pygame.mixer.pre_init(frequency=44100, size=-16, channels=2, buffer=512)
+pygame.mixer.init()
+pygame.mixer.set_num_channels(8)
 
 
 async def main(page: ft.Page):
@@ -521,6 +527,7 @@ async def main(page: ft.Page):
     controller_cursor = {"active": False, "row": 1, "col": 1}
     sidebar_nav = {"focus": 0}   # sidebar D-pad focus index (active when sidebar.visible)
     dialog_nav  = {"focus": 0}   # playstyle dialog D-pad focus index
+    _focus_stack: list[str] = [] # keyboard focus stack — top entry owns all key events
 
     # Maze mode state
     maze_state = {
@@ -1603,12 +1610,12 @@ async def main(page: ft.Page):
         on_click=lambda e: maze_undo(),
         style=_no_focus_overlay,
     )
-    maze_submit_btn = ft.ElevatedButton(
+    maze_submit_btn = ft.FilledButton(
         "Submit",
         on_click=lambda e: page.run_task(check_maze_move),
         style=_no_focus_overlay,
     )
-    maze_retreat_btn = ft.ElevatedButton(
+    maze_retreat_btn = ft.FilledButton(
         "Retreat +1",
         tooltip="Go back one move (+1 turn penalty)",
         on_click=lambda e: maze_retreat(),
@@ -1648,7 +1655,7 @@ async def main(page: ft.Page):
                 tooltip="Next word",
                 on_click=lambda e: maze_solution_next(),
             ),
-            ft.ElevatedButton(
+            ft.FilledButton(
                 "Done",
                 tooltip="Close solution view",
                 on_click=lambda e: exit_solution_view(),
@@ -2175,6 +2182,22 @@ async def main(page: ft.Page):
     )
     score_bubble_switch.on_change = make_visual_setting_handler(
         "show_score_bubbles", score_bubble_label, "Score Bubbles: {}", "show_score_bubbles")
+
+    # Create sound on/off switch
+    def sound_change_handler(e):
+        settings["sound_on"] = bool(sound_switch.value)
+        debounced_save_settings(settings)
+        sound_label.value = f"Sound {'On' if settings['sound_on'] else 'Off'}"
+        if AUDIO_ENABLED:
+            if settings["sound_on"]:
+                pygame.mixer.music.unpause()
+            else:
+                pygame.mixer.music.pause()
+        page.update()
+
+    sound_switch_container, sound_switch, sound_label = create_settings_switch(
+        "sound_on", "Sound On", dynamic_label=True, custom_change_handler=sound_change_handler
+    )
 
     # Create auto-focus switch container and components
     focus_switch_container, focus_switch, focus_label = create_settings_switch(
@@ -2975,27 +2998,27 @@ async def main(page: ft.Page):
             # Sync test grid switch with current state
             test_grid_switch.value = game.settings.test_grid
         settings_dialog.open = True
+        _push_focus("settings_dialog")
         page.update()
 
     def close_settings_dialog():
         """Close the settings dialog"""
         settings_dialog.open = False
+        _pop_focus("settings_dialog")
         on_resize(None)
 
     # Assign click handler to settings icon
     settings_icon.on_click = open_settings_dialog
 
     def radiogroup_changed(e):
-        """Update preview text when user clicks a radio — mode applied on Close."""
+        """RadioGroup value changed — update blue highlight and preview text."""
         mode = e.control.value
-        game_mode_text.value = f"Game mode chosen:  {mode}"
-        _mode_detail = {
-            "Classic": classic_txt,
-            "Blitz":   blitz_txt,
-            "Rush":    rush_txt,
-            "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
-        }
-        game_mode_detail.value = _mode_detail.get(mode, "")
+        if mode in _DIALOG_MODE_KEYS:
+            idx = _DIALOG_MODE_KEYS.index(mode)
+            for i, c in enumerate(_DIALOG_RADIO_CONTAINERS):
+                c.bgcolor = ft.Colors.PRIMARY_CONTAINER if i == idx else None
+            game_mode_text.value = f"Game mode chosen:  {mode}"
+            game_mode_detail.value = _mode_detail_map.get(mode, "")
         page.update()
 
     # Text descriptions for different game modes
@@ -3020,7 +3043,7 @@ async def main(page: ft.Page):
     ]
 
     dialog_close_container = ft.Container(
-        content=ft.ElevatedButton(
+        content=ft.FilledButton(
             "Close",
             icon=ft.Icons.CLOSE,
             on_click=lambda e: _apply_mode_and_close_dialog(),
@@ -3029,8 +3052,8 @@ async def main(page: ft.Page):
         padding=4,
         alignment=ft.Alignment(0, 0),
     )
-    # All 5 navigable items in the dialog (4 modes + Close)
-    _DIALOG_NAV_CONTAINERS = [*_DIALOG_RADIO_CONTAINERS, dialog_close_container]
+    # Controller navigates the 4 mode options only; Close is touch-only
+    _DIALOG_NAV_CONTAINERS = _DIALOG_RADIO_CONTAINERS
 
     game_mode_select = ft.RadioGroup(
         content=ft.Column([
@@ -3080,12 +3103,18 @@ async def main(page: ft.Page):
         }
         game_mode_detail.value = _mode_detail.get(current_mode, "")
         playstyle_dialog.open = True
-        dialog_nav["focus"] = _DIALOG_MODE_KEYS.index(current_mode) if current_mode in _DIALOG_MODE_KEYS else 0
+        _push_focus("playstyle_dialog")
+        # Set initial blue highlight directly — on_change won't fire for programmatic value set
+        if current_mode in _DIALOG_MODE_KEYS:
+            idx = _DIALOG_MODE_KEYS.index(current_mode)
+            for i, c in enumerate(_DIALOG_RADIO_CONTAINERS):
+                c.bgcolor = ft.Colors.PRIMARY_CONTAINER if i == idx else None
         page.update()
 
     def close_playstyle_dialog():
         """Close the game play style dialog"""
         playstyle_dialog.open = False
+        _pop_focus("playstyle_dialog")
         on_resize(None)
 
     # Assign click handler to play style icon
@@ -3579,7 +3608,7 @@ async def main(page: ft.Page):
                                             padding=ft.Padding.only(left=5, right=5))
     sidebar_restore_container = ft.Container(content=sidebar_restore_btn, margin=2,
                                              padding=ft.Padding.only(left=5, right=5))
-    sidebar_close_btn = ft.ElevatedButton(
+    sidebar_close_btn = ft.FilledButton(
         "Close",
         icon=ft.Icons.CLOSE,
         on_click=lambda e: toggle_sidebar(),
@@ -3615,6 +3644,7 @@ async def main(page: ft.Page):
     dicenums_switch_container  = _sb_wrap(dicenums_switch_container)
     altpath_switch_container   = _sb_wrap(altpath_switch_container)
     score_bubble_switch_container = _sb_wrap(score_bubble_switch_container)
+    sound_switch_container        = _sb_wrap(sound_switch_container)
     focus_switch_container     = _sb_wrap(focus_switch_container)
     game_modes_container       = _sb_wrap(game_modes_container)
 
@@ -3648,12 +3678,13 @@ async def main(page: ft.Page):
     dicenums_switch_container.key = "sb_9"
     altpath_switch_container.key  = "sb_10"
     score_bubble_switch_container.key = "sb_11"
-    credits_container.key         = "sb_12"
-    focus_switch_container.key    = "sb_13"
-    game_modes_container.key      = "sb_14"
-    sidebar_backup_container.key  = "sb_15"
-    sidebar_restore_container.key = "sb_16"
-    sidebar_close_container.key   = "sb_17"
+    sound_switch_container.key    = "sb_12"
+    credits_container.key         = "sb_13"
+    focus_switch_container.key    = "sb_14"
+    game_modes_container.key      = "sb_15"
+    sidebar_backup_container.key  = "sb_16"
+    sidebar_restore_container.key = "sb_17"
+    sidebar_close_container.key   = "sb_18"
 
     SIDEBAR_ITEMS = [
         {"key": "sb_0",  "container": switch_container,          "type": "toggle",
@@ -3682,58 +3713,62 @@ async def main(page: ft.Page):
          "switch": altpath_switch,      "handler": lambda: altpath_switch.on_change},
         {"key": "sb_11", "container": score_bubble_switch_container, "type": "toggle",
          "switch": score_bubble_switch, "handler": lambda: score_bubble_switch.on_change},
-        {"key": "sb_12", "container": credits_container,         "type": "button",
+        {"key": "sb_12", "container": sound_switch_container,    "type": "toggle",
+         "switch": sound_switch,        "handler": lambda: sound_switch.on_change},
+        {"key": "sb_13", "container": credits_container,         "type": "button",
          "action": lambda: page.show_dialog(credits_view)},
-        {"key": "sb_13", "container": focus_switch_container,    "type": "toggle",
+        {"key": "sb_14", "container": focus_switch_container,    "type": "toggle",
          "switch": focus_switch,        "handler": lambda: focus_switch.on_change},
-        {"key": "sb_14", "container": game_modes_container,      "type": "toggle",
+        {"key": "sb_15", "container": game_modes_container,      "type": "toggle",
          "switch": game_mode_switch,    "handler": lambda: game_mode_switch.on_change},
-        {"key": "sb_15", "container": sidebar_backup_container,  "type": "button",
+        {"key": "sb_16", "container": sidebar_backup_container,  "type": "button",
          "action": lambda: page.run_task(backup_game_state)},
-        {"key": "sb_16", "container": sidebar_restore_container, "type": "button",
+        {"key": "sb_17", "container": sidebar_restore_container, "type": "button",
          "action": lambda: page.run_task(restore_game_state)},
-        {"key": "sb_17", "container": sidebar_close_container,   "type": "button",
+        {"key": "sb_18", "container": sidebar_close_container,   "type": "button",
          "action": lambda: toggle_sidebar()},
     ]
 
     # Main sidebar container to hold all options and controls
+    sidebar_column = ft.Column(
+        controls=[
+            # Sidebar header
+            ft.Text("Options", size=20, font_family="headersfont"),
+            ft.Divider(),  # Visual separator
+            switch_container,  # Theme switch (light/dark) and label
+            ft.Divider(),
+            deadletter_container,  # Toggle for showing unused letters
+            ft.Divider(),
+            star_size_container,  # Controls for achievement star sizing
+            searchlight_container,  # Controls for letter highlight effect
+            ft.Divider(),
+            bottom_section,  # Container for bottom buttons/controls
+            ft.Divider(),
+            anim_switch_container,  # Toggle for animations
+            dicenums_switch_container,  # Toggle for dice position numbers
+            altpath_switch_container,  # Toggle for alternate word paths
+            score_bubble_switch_container,  # Toggle for score bubble display
+            sound_switch_container,  # Toggle for audio on/off
+            ft.Divider(),
+            credits_container,  # Game credits display
+            ft.Divider(),
+            focus_switch_container,  # Auto-focus for input field
+            ft.Divider(),
+            game_modes_container,  # Game mode selection
+            ft.Divider(),
+            ft.Text("Transfer Everything", size=11,
+                    font_family="headersfont"),
+            sidebar_backup_container,   # Backup functionality
+            sidebar_restore_container,  # Restore functionality
+            sidebar_close_container,    # Close sidebar
+        ],
+        width=sidebarwidthval,  # Width based on screen size
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        scroll=ft.ScrollMode.AUTO,  # Enable scrolling if content overflows
+        expand=True,  # Must fill the container height for scroll to be bounded
+    )
     sidebar = ft.Container(
-        content=ft.Column(
-            controls=[
-                # Sidebar header
-                ft.Text("Options", size=20, font_family="headersfont"),
-                ft.Divider(),  # Visual separator
-                switch_container,  # Theme switch (light/dark) and label
-                ft.Divider(),
-                deadletter_container,  # Toggle for showing unused letters
-                ft.Divider(),
-                star_size_container,  # Controls for achievement star sizing
-                searchlight_container,  # Controls for letter highlight effect
-                ft.Divider(),
-                bottom_section,  # Container for bottom buttons/controls
-                ft.Divider(),
-                anim_switch_container,  # Toggle for animations
-                dicenums_switch_container,  # Toggle for dice position numbers
-                altpath_switch_container,  # Toggle for alternate word paths
-                score_bubble_switch_container,  # Toggle for score bubble display
-                ft.Divider(),
-                credits_container,  # Game credits display
-                ft.Divider(),
-                focus_switch_container,  # Auto-focus for input field
-                ft.Divider(),
-                game_modes_container,  # Game mode selection
-                ft.Divider(),
-                ft.Text("Transfer Everything", size=11,
-                        font_family="headersfont"),
-                sidebar_backup_container,   # Backup functionality
-                sidebar_restore_container,  # Restore functionality
-                sidebar_close_container,    # Close sidebar
-            ],
-            width=sidebarwidthval,  # Width based on screen size
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            scroll=ft.ScrollMode.AUTO,  # Enable scrolling if content overflows
-            expand=True,  # Must fill the container height for scroll to be bounded
-        ),
+        content=sidebar_column,
         margin=0,
         padding=0,
         visible=False,  # Sidebar starts hidden
@@ -4422,17 +4457,28 @@ async def main(page: ft.Page):
         )
     )
 
-    # --- Audio ---
-    # fa.Audio is a Flutter plugin — only works in a flet build, not python main.py.
-    # Only themesong is mounted. SFX hooks are preserved in code but calls are no-ops.
+    # --- Audio (pygame.mixer — works in both python main.py and flet build) ---
+    _snd_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "sounds")
+    _SFX: dict[str, pygame.mixer.Sound] = {}
     if AUDIO_ENABLED:
-        snd_themesong = fa.Audio(src="sounds/themesong.mp3", autoplay=True,
-                                 release_mode=fa.ReleaseMode.LOOP, volume=0.35)
-        page.overlay.append(snd_themesong)
-        page.update()
+        for _snd_name in ("addaletter", "alreadyfound", "bigword",
+                          "completegame", "notaword", "wordaccepted"):
+            _snd_path = os.path.join(_snd_dir, f"{_snd_name}.mp3")
+            if os.path.exists(_snd_path):
+                _SFX[_snd_name] = pygame.mixer.Sound(_snd_path)
+        _theme_path = os.path.join(_snd_dir, "themesong.mp3")
+        if os.path.exists(_theme_path):
+            pygame.mixer.music.load(_theme_path)
+            pygame.mixer.music.set_volume(0.35)
+            pygame.mixer.music.play(loops=-1)
 
-    async def _safe_play(audio):
-        pass  # SFX calls preserved for re-enabling; no-op until flet build
+    def play(name: str) -> None:
+        """Play a named SFX non-blocking. No-op if audio off or sound missing."""
+        if not settings.get("sound_on", True):
+            return
+        snd = _SFX.get(name)
+        if snd:
+            snd.play()
 
     # Remove padding and spacing from page
     page.padding = 0
@@ -5004,6 +5050,7 @@ async def main(page: ft.Page):
 
                     # Add position to selected positions
                     game.gridstates.selected_positions.append((i, j))
+                    play("addaletter")
 
                     # Update alternative paths
                     grid = game.gridstates.grid
@@ -5586,7 +5633,7 @@ async def main(page: ft.Page):
         for i, item in enumerate(SIDEBAR_ITEMS):
             focused = i == idx
             item["container"].bgcolor = ft.Colors.PRIMARY_CONTAINER if focused else None
-            item["container"].border = ft.border.all(2, ft.Colors.PRIMARY) if focused else None
+            item["container"].border = ft.Border.all(2, ft.Colors.PRIMARY) if focused else None
             item["container"].update()
 
     def _sidebar_activate():
@@ -5608,16 +5655,13 @@ async def main(page: ft.Page):
         elif item["type"] == "button":
             item["action"]()
 
-    def _sidebar_scroll_to_focus():
+    async def _sidebar_scroll_to_focus():
         """Scroll the sidebar so the focused item is visible."""
         idx = sidebar_nav["focus"]
         # Approximate 80px per item slot.  Subtract half the visible height so the
         # focused item lands near the middle of the viewport rather than at the top.
         offset = max(0, idx * 80 - 200)
-        try:
-            sidebar.content.scroll_to(offset=offset, duration=200)  # type: ignore[union-attr]
-        except Exception:
-            pass
+        await sidebar_column.scroll_to(offset=offset, duration=200)
 
     def _sidebar_nav_key(key: str):
         """Route a key press to sidebar navigation."""
@@ -5626,12 +5670,12 @@ async def main(page: ft.Page):
             sidebar_nav["focus"] = (sidebar_nav["focus"] - 1) % n
             _sidebar_update_focus()
             page.update()
-            _sidebar_scroll_to_focus()
+            page.run_task(_sidebar_scroll_to_focus)  # type: ignore[unused-coroutine]
         elif key == "Arrow Down":
             sidebar_nav["focus"] = (sidebar_nav["focus"] + 1) % n
             _sidebar_update_focus()
             page.update()
-            _sidebar_scroll_to_focus()
+            page.run_task(_sidebar_scroll_to_focus)  # type: ignore[unused-coroutine]
         elif key in ("Arrow Left", "Arrow Right"):
             item = SIDEBAR_ITEMS[sidebar_nav["focus"]]
             if item["type"] == "slider":
@@ -5650,28 +5694,25 @@ async def main(page: ft.Page):
             elif item["type"] == "toggle":
                 _sidebar_activate()
 
+    _mode_detail_map = {
+        "Classic": classic_txt,
+        "Blitz":   blitz_txt,
+        "Rush":    rush_txt,
+        "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+    }
+
     def _dialog_nav_update_focus():
-        """Highlight the focused item; update mode preview only for items 0–3."""
+        """Highlight the focused container and update preview text.
+        Caller must call page.update() afterwards."""
         idx = dialog_nav["focus"]
         for i, c in enumerate(_DIALOG_NAV_CONTAINERS):
             c.bgcolor = ft.Colors.PRIMARY_CONTAINER if i == idx else None
-            c.update()
-        if idx < len(_DIALOG_MODE_KEYS):  # mode item — update preview
-            mode = _DIALOG_MODE_KEYS[idx]
-            game_mode_select.value = mode
-            _mode_detail = {
-                "Classic": classic_txt,
-                "Blitz":   blitz_txt,
-                "Rush":    rush_txt,
-                "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
-            }
-            game_mode_text.value = f"Game mode chosen:  {mode}"
-            game_mode_detail.value = _mode_detail[mode]
-            game_mode_text.update()
-            game_mode_detail.update()
+        mode = _DIALOG_MODE_KEYS[idx % len(_DIALOG_MODE_KEYS)]
+        game_mode_text.value = f"Game mode chosen:  {mode}"
+        game_mode_detail.value = _mode_detail_map[mode]
 
     def _apply_mode_and_close_dialog():
-        """Close sidebar/pagelet, apply game_mode_select.value, close dialog."""
+        """Close sidebar/pagelet, apply selected mode, close dialog."""
         mode = game_mode_select.value or "Classic"
         _ps_map = {0: "Classic", 1: "Blitz", 2: "Rush"}
         current_mode = "Maze" if maze_pagelet.visible else _ps_map.get(game.settings.playstyle, "Classic")
@@ -5706,6 +5747,32 @@ async def main(page: ft.Page):
     def _dialog_nav_confirm():
         """Controller A/Enter: apply the D-pad-focused mode and close dialog."""
         _apply_mode_and_close_dialog()
+
+    # ── Keyboard focus stack ─────────────────────────────────────────────────
+    # The top of _focus_stack owns all key events.  Anything that opens a modal
+    # layer pushes its name; closing it pops.  _current_focus() falls back to
+    # scanning visible/open state so stale stack entries can't cause lockout.
+
+    def _push_focus(name: str):
+        if not _focus_stack or _focus_stack[-1] != name:
+            _focus_stack.append(name)
+
+    def _pop_focus(name: str):
+        if name in _focus_stack:
+            _focus_stack.remove(name)
+
+    def _current_focus() -> str | None:
+        """Return whichever layer currently owns the keyboard."""
+        if _focus_stack:
+            return _focus_stack[-1]
+        # Fallback: derive from actual UI state (handles stale / missed pops)
+        if getattr(playstyle_dialog, "open", False):
+            return "playstyle_dialog"
+        if getattr(settings_dialog, "open", False):
+            return "settings_dialog"
+        if sidebar.visible:
+            return "sidebar"
+        return None
 
     def on_controller_key(e: ft.KeyboardEvent):
         """
@@ -5742,8 +5809,16 @@ async def main(page: ft.Page):
 
         key = e.key
 
-        # Sidebar navigation — intercepts all keys while sidebar is open
-        if sidebar.visible:
+        # ── Modal layer dispatch — top of _focus_stack owns the keyboard ───────
+        _focus = _current_focus()
+        if _focus == "playstyle_dialog":
+            if key in ("Enter", "Game Button A", "F6"):
+                _dialog_nav_confirm()
+            elif key in ("Escape", "Game Button B"):
+                close_playstyle_dialog()
+                page.update()
+            return
+        if _focus == "sidebar":
             if key in ("Escape", "Game Button B", "F1"):
                 toggle_sidebar()
                 page.update()
@@ -5752,43 +5827,26 @@ async def main(page: ft.Page):
             elif key in ("Arrow Up", "Arrow Down", "Arrow Left", "Arrow Right"):
                 _sidebar_nav_key(key)
             return
-
-        # Playstyle dialog navigation
-        if getattr(playstyle_dialog, "open", False):
-            if key in ("Arrow Up", "Arrow Down"):
-                n = len(_DIALOG_NAV_CONTAINERS)
-                delta = -1 if key == "Arrow Up" else 1
-                dialog_nav["focus"] = (dialog_nav["focus"] + delta) % n
-                _dialog_nav_update_focus()
-                page.update()
-            elif key in ("Enter", "Game Button A", "F6"):
-                _dialog_nav_confirm()
-            elif key in ("Escape", "Game Button B"):
-                close_playstyle_dialog()
+        if _focus == "settings_dialog":
+            if key in ("Escape", "Game Button B", "F3", "Game Button Left1"):
+                close_settings_dialog()
                 page.update()
             return
 
-        # Helper: is any dialog overlay currently open?
+        # Helper: is any modal layer currently open?
         def _dialog_open():
-            # playstyle_dialog is handled by its own guard above — never open here
-            return getattr(settings_dialog, "open", False)
+            return _current_focus() is not None
 
         # ── Global: Escape closes any open dialog ────────────────────────────
         if key in ("Escape", "Game Button B"):
             if getattr(settings_dialog, "open", False):
                 close_settings_dialog()
                 return
-            if getattr(playstyle_dialog, "open", False):
-                close_playstyle_dialog()
-                return
             # Fall through to in-game backtrack logic below
 
         # ── Global shortcuts (work regardless of controller-mode active flag) ─
         if key in ("F1",):
             toggle_sidebar()
-            if sidebar.visible:
-                sidebar_nav["focus"] = 0
-                _sidebar_update_focus()
             page.update()
             return
 
@@ -6128,6 +6186,7 @@ async def main(page: ft.Page):
                 if any(word == found_word for found_word, _ in game.words.found_words):
                     chances += 1
                     if chances == 2:
+                        play("alreadyfound")
                         message_display.value = "Word already found!"  # Display already found message
                         message_display.color = ft.Colors.ORANGE    # Set message color to orange
                         # Refresh grid without highlights
@@ -6186,14 +6245,17 @@ async def main(page: ft.Page):
                         max_length = max(len(word)
                                          for word, _ in game.words.all_words)
                         if len(word) == max_length:
+                            play("bigword")
                             message_display.color = ft.Colors.LIME_ACCENT_700
                             bigalert = f"You Found the Biggest Word! ({big_found} of {
                                 game.words.large_word_count})"
                         elif len(word) > game.words.big_word_threshold:
+                            play("bigword")
                             message_display.color = ft.Colors.CYAN_ACCENT_100
                             bigalert = f"You Found a Big Word!({big_found} of {
                                 game.words.large_word_count})"
                         else:
+                            play("wordaccepted")
                             message_display.color = ft.Colors.GREEN
                             bigalert = ""
                         word_or_words = "words" if num_found != 1 else "word"
@@ -6201,6 +6263,7 @@ async def main(page: ft.Page):
                             word_or_words})"
                         # CHECK IF ALL WORDS ARE FOUND AND END THE GAME IF SO
                         if num_found == num_to_find:
+                            play("completegame")
                             message_display.value = f"Found word: {word.replace(
                                 '*', 'qu')} (+{score_add} points). Game Over! You found all {num_to_find} words! {bigalert}"
                             champion = True
@@ -6290,6 +6353,7 @@ async def main(page: ft.Page):
                             game.gridstates.selected_positions = []
                             break
                         else:
+                            play("notaword")
                             message_display.value = "Word not in list!"
                             message_display.color = ft.Colors.RED
                             undo_selection(None)
@@ -7173,8 +7237,11 @@ async def main(page: ft.Page):
         """
         sidebar.visible = not sidebar.visible  # Toggle visibility
         if sidebar.visible:
+            _push_focus("sidebar")
             sidebar_nav["focus"] = 0
             _sidebar_update_focus()
+        else:
+            _pop_focus("sidebar")
         toggle_button.icon = (
             ft.Icons.CLOSE
             if sidebar.visible
