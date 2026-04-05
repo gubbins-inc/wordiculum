@@ -3400,6 +3400,7 @@ async def main(page: ft.Page):
         divisions=7,
         label="{value}",
         on_change=lambda e: star_size_changed(e),
+        disabled=True,  # prevent Flutter from capturing arrow keys natively
     )
 
     # Text display showing current star size setting
@@ -3427,6 +3428,7 @@ async def main(page: ft.Page):
         divisions=4,
         label="{value}",
         on_change=lambda e: searchlight_changed(e),
+        disabled=True,  # prevent Flutter from capturing arrow keys natively
     )
 
     # Text display showing current searchlight setting
@@ -5546,9 +5548,9 @@ async def main(page: ft.Page):
         """Highlight the focused sidebar item and scroll to it."""
         idx = sidebar_nav["focus"]
         for i, item in enumerate(SIDEBAR_ITEMS):
-            item["container"].border = (
-                ft.border.all(2, ft.Colors.PRIMARY) if i == idx else None
-            )
+            focused = i == idx
+            item["container"].bgcolor = ft.Colors.PRIMARY_CONTAINER if focused else None
+            item["container"].border = ft.border.all(2, ft.Colors.PRIMARY) if focused else None
             item["container"].update()
         try:
             sidebar.content.scroll_to(key=SIDEBAR_ITEMS[idx]["key"], duration=150)  # type: ignore[union-attr]
@@ -5590,7 +5592,7 @@ async def main(page: ft.Page):
             if item["type"] == "slider":
                 sl = item["slider"]
                 delta = -1 if key == "Arrow Left" else 1
-                new_val = max(item["min"], min(item["max"], sl.value + delta))
+                new_val = max(item["min"], min(item["max"], (sl.value or 0) + delta))
                 if new_val != sl.value:
                     sl.value = new_val
                     class _Ev:
@@ -5600,6 +5602,8 @@ async def main(page: ft.Page):
                     item["on_change"](ev)
                     sl.update()
                     page.update()
+            elif item["type"] == "toggle":
+                _sidebar_activate()
 
     def _dialog_nav_update_focus():
         """Highlight the focused item; update mode preview only for items 0–3."""
