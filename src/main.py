@@ -5587,10 +5587,6 @@ async def main(page: ft.Page):
             item["container"].bgcolor = ft.Colors.PRIMARY_CONTAINER if focused else None
             item["container"].border = ft.border.all(2, ft.Colors.PRIMARY) if focused else None
             item["container"].update()
-        try:
-            sidebar.content.scroll_to(key=SIDEBAR_ITEMS[idx]["key"], duration=150)  # type: ignore[union-attr]
-        except Exception:
-            pass  # scroll_to may not be supported — degrade gracefully
 
     def _sidebar_activate():
         """Activate the currently focused sidebar item."""
@@ -5611,6 +5607,17 @@ async def main(page: ft.Page):
         elif item["type"] == "button":
             item["action"]()
 
+    def _sidebar_scroll_to_focus():
+        """Scroll the sidebar so the focused item is visible."""
+        idx = sidebar_nav["focus"]
+        # Approximate 80px per item slot.  Subtract half the visible height so the
+        # focused item lands near the middle of the viewport rather than at the top.
+        offset = max(0, idx * 80 - 200)
+        try:
+            sidebar.content.scroll_to(offset=offset, duration=200)  # type: ignore[union-attr]
+        except Exception:
+            pass
+
     def _sidebar_nav_key(key: str):
         """Route a key press to sidebar navigation."""
         n = len(SIDEBAR_ITEMS)
@@ -5618,10 +5625,12 @@ async def main(page: ft.Page):
             sidebar_nav["focus"] = (sidebar_nav["focus"] - 1) % n
             _sidebar_update_focus()
             page.update()
+            _sidebar_scroll_to_focus()
         elif key == "Arrow Down":
             sidebar_nav["focus"] = (sidebar_nav["focus"] + 1) % n
             _sidebar_update_focus()
             page.update()
+            _sidebar_scroll_to_focus()
         elif key in ("Arrow Left", "Arrow Right"):
             item = SIDEBAR_ITEMS[sidebar_nav["focus"]]
             if item["type"] == "slider":
