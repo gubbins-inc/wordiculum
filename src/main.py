@@ -20,6 +20,7 @@ from config import (
     WORDNET_PATH, BLITZTIMER, RUSHTIME, RUSH_MULTIPLIER, HINT_THRESHOLD,
     TIMEOUTLIMIT, MIN_DIM, FALLBACK_WIDTH, FALLBACK_HEIGHT, TILE_DIMS, TILE_DIM_FACTOR,
     PINK_MEDAL, PURPLE_MEDAL, GOLD_MEDAL, DIRECTION_ARROWS, DEFAULT_SETTINGS, AUDIO_ENABLED,
+    MAZE_GRID_WIDTH, MAZE_GRID_HEIGHT,
 )
 from game_logic import (
     TrieNode, Trie, WordiculumGame, lookup_wordnet, fetch_definition,
@@ -44,6 +45,7 @@ from ui_helpers import (
     adjust_theme_shade, get_adjacent_positions, word_to_circles,
     case_insensitive_replace, close_snack, filter_found_words,
 )
+from maze_logic import MazeGame
 
 
 def show_snack(page, text=None, bgcolor=None, content=None, bold=True, size=14, **kwargs):
@@ -517,6 +519,24 @@ async def main(page: ft.Page):
     # Controller/gamepad navigation state.
     # 'active' shows the cursor; first arrow key press activates it.
     controller_cursor = {"active": False, "row": 1, "col": 1}
+    sidebar_nav = {"focus": 0}   # sidebar D-pad focus index (active when sidebar.visible)
+    dialog_nav  = {"focus": 0}   # playstyle dialog D-pad focus index
+
+    # Maze mode state
+    maze_state = {
+        "game": None,          # MazeGame instance, created fresh per game
+        "selected": [],        # list of (row, col) — current path; [0] is always current_tile
+        "cursor": None,        # (row, col) controller cursor, or None
+        "par_task": None,      # asyncio.Task for background bfs_optimal
+        "history": [],         # list of (row, col) — previous current_tile positions for retreat
+        "solution_viewing": False,  # True when stepping through the solution path
+        "solution_step": 0,         # current step index in solution_path
+        "btn_mode": False,       # True when button-focus mode is active
+        "btn_focus": 0,          # index into _MAZE_BTN_LABELS (0-5)
+        "dialog_open": False,    # True while win result dialog is visible
+        "dialog_focus": 1,       # index into maze_state["dialog_buttons"]
+        "dialog_buttons": [],    # ft.TextButton refs set by show_maze_win
+    }
 
     # Set initial page dimensions
     game.gridstates.true_page_width = page_width
@@ -1556,6 +1576,150 @@ async def main(page: ft.Page):
 
     scores_pagelet, scores_tabs, refresh_scores = create_scores_pagelet()
 
+    # ── Maze mode pagelet ──────────────────────────────────────────────────────
+    maze_turn_display = ft.Text(
+        "Turns: 0  |  Best: —",
+        size=22,
+        weight=ft.FontWeight.BOLD,
+        text_align=ft.TextAlign.CENTER,
+    )
+    maze_input_display = ft.Text(
+        "",
+        size=20,
+        text_align=ft.TextAlign.CENTER,
+    )
+    maze_solution_step_display = ft.Text(
+        "",
+        size=18,
+        weight=ft.FontWeight.W_500,
+        text_align=ft.TextAlign.CENTER,
+    )
+    maze_grid_view = ft.Column(controls=[], spacing=4, tight=True)
+
+    _no_focus_overlay = ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT)
+    maze_undo_btn = ft.IconButton(
+        icon=ft.Icons.UNDO,
+        tooltip="Undo last tile in current path",
+        on_click=lambda e: maze_undo(),
+        style=_no_focus_overlay,
+    )
+    maze_submit_btn = ft.ElevatedButton(
+        "Submit",
+        on_click=lambda e: page.run_task(check_maze_move),
+        style=_no_focus_overlay,
+    )
+    maze_retreat_btn = ft.ElevatedButton(
+        "Retreat +1",
+        tooltip="Go back one move (+1 turn penalty)",
+        on_click=lambda e: maze_retreat(),
+        style=_no_focus_overlay,
+    )
+
+    maze_gameplay_row = ft.Row(
+        controls=[
+            maze_undo_btn,
+            ft.Container(
+                content=maze_input_display,
+                expand=True,
+                alignment=ft.Alignment(0, 0),
+            ),
+            maze_submit_btn,
+            maze_retreat_btn,
+        ],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        visible=True,
+    )
+
+    maze_solution_row = ft.Row(
+        controls=[
+            ft.IconButton(
+                icon=ft.Icons.ARROW_BACK,
+                tooltip="Previous word",
+                on_click=lambda e: maze_solution_prev(),
+            ),
+            ft.Container(
+                content=maze_solution_step_display,
+                expand=True,
+                alignment=ft.Alignment(0, 0),
+            ),
+            ft.IconButton(
+                icon=ft.Icons.ARROW_FORWARD,
+                tooltip="Next word",
+                on_click=lambda e: maze_solution_next(),
+            ),
+            ft.ElevatedButton(
+                "Done",
+                tooltip="Close solution view",
+                on_click=lambda e: exit_solution_view(),
+            ),
+        ],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        visible=False,
+    )
+
+    maze_restart_btn = ft.IconButton(
+        icon=ft.Icons.REPLAY,
+        tooltip="Restart (same grid)",
+        on_click=lambda e: restart_maze_game(),
+        style=_no_focus_overlay,
+    )
+    maze_shuffle_btn = ft.IconButton(
+        icon=ft.Icons.SHUFFLE,
+        tooltip="New map",
+        on_click=lambda e: page.run_task(new_maze_game),
+        style=_no_focus_overlay,
+    )
+    maze_quit_btn = ft.IconButton(
+        icon=ft.Icons.CLOSE,
+        tooltip="Quit maze",
+        on_click=lambda e: close_maze_pagelet(),
+        style=_no_focus_overlay,
+    )
+
+    maze_pagelet = ft.Container(
+        content=ft.Column(
+            controls=[
+                # Header row: title | turns/best | action buttons
+                ft.Row(
+                    controls=[
+                        ft.Text("Maze Mode", size=22, weight=ft.FontWeight.BOLD),
+                        maze_turn_display,
+                        ft.Row(
+                            controls=[
+                                maze_restart_btn,
+                                maze_shuffle_btn,
+                                maze_quit_btn,
+                            ],
+                            spacing=0,
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
+                # The 12x6 grid
+                ft.Row(
+                    controls=[maze_grid_view],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                ),
+                # Gameplay controls (hidden during solution view)
+                maze_gameplay_row,
+                # Solution navigation (shown during solution view)
+                maze_solution_row,
+            ],
+            spacing=12,
+            expand=True,
+        ),
+        bgcolor=ft.Colors.SURFACE,
+        border_radius=10,
+        padding=20,
+        visible=False,
+        expand=True,
+        height=FALLBACK_HEIGHT,
+        width=FALLBACK_WIDTH,
+    )
+    # ── End maze pagelet ───────────────────────────────────────────────────────
+
     def toggle_scores_pagelet(e):
         on_resize(None)
         scores_pagelet.visible = not scores_pagelet.visible
@@ -1565,6 +1729,181 @@ async def main(page: ft.Page):
         refresh_scores(None)
         on_resize(None)
         page.update()
+
+    def open_maze_pagelet():
+        """Show the maze pagelet, hide main game UI."""
+        if sidebar.visible:
+            toggle_sidebar()
+        main_content.visible = False
+        right_stuff.visible = False
+        maze_pagelet.visible = True
+        page.update()
+        page.run_task(new_maze_game)
+
+    def close_maze_pagelet():
+        """Hide the maze pagelet, restore main game UI. Cancels background BFS task."""
+        if maze_state["par_task"] is not None and not maze_state["par_task"].done():
+            maze_state["par_task"].cancel()
+            maze_state["par_task"] = None
+        maze_state["game"] = None
+        maze_state["selected"] = []
+        maze_state["cursor"] = None
+        maze_state["history"] = []
+        maze_state["solution_viewing"] = False
+        maze_state["solution_step"] = 0
+        maze_state["btn_mode"] = False
+        maze_state["btn_focus"] = 0
+        maze_state["dialog_open"] = False
+        maze_state["dialog_buttons"] = []
+        maze_state["dialog_focus"] = 1
+        maze_gameplay_row.visible = True
+        maze_solution_row.visible = False
+        maze_pagelet.visible = False
+        main_content.visible = True
+        right_stuff.visible = True
+        on_resize(None)
+        page.update()
+
+    def maze_undo():
+        """Remove the last tile from the path (cannot undo past the start tile)."""
+        sel = maze_state["selected"]
+        if len(sel) > 1:
+            sel.pop()
+            _maze_update_input_display()
+            update_maze_grid()
+            page.update()
+
+    def maze_retreat():
+        """Go back one completed move, costing 1 extra turn."""
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        history = maze_state["history"]
+        if not history:
+            show_snack(page, "No previous move to retreat to.")
+            return
+        mg.current_tile = history.pop()
+        mg.turns_taken += 1
+        maze_state["selected"] = [mg.current_tile]
+        maze_state["cursor"] = mg.current_tile
+        _maze_update_input_display()
+        update_maze_grid()
+        best_str = f"{mg.optimal_turns}" if mg.optimal_turns is not None else "—"
+        maze_turn_display.value = f"Turns: {mg.turns_taken}  |  Best: {best_str}"
+        show_snack(page, f"Retreated — turn {mg.turns_taken}")
+        page.update()
+
+    def restart_maze_game():
+        """Restart on the same grid: reset player to start, clear turns/history."""
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        # Cancel any in-flight par task
+        if maze_state["par_task"] is not None and not maze_state["par_task"].done():
+            maze_state["par_task"].cancel()
+        mg.current_tile = mg.start_tile
+        mg.turns_taken = 0
+        maze_state["selected"] = [mg.start_tile]
+        maze_state["cursor"] = mg.start_tile
+        maze_state["history"] = []
+        exit_solution_view()
+        _maze_update_input_display()
+        update_maze_grid()
+        best_str = f"{mg.optimal_turns}" if mg.optimal_turns is not None else "—"
+        maze_turn_display.value = f"Turns: 0  |  Best: {best_str}"
+        page.update()
+
+    def enter_solution_view():
+        """Switch to solution step-through mode."""
+        mg = maze_state["game"]
+        if mg is None or not mg.solution_path:
+            show_snack(page, "No solution available yet — wait for Best to calculate.")
+            return
+        maze_state["solution_viewing"] = True
+        maze_state["solution_step"] = 0
+        maze_gameplay_row.visible = False
+        maze_solution_row.visible = True
+        _render_solution_step()
+        page.update()
+
+    def exit_solution_view():
+        """Return from solution view to gameplay (or idle) mode."""
+        maze_state["solution_viewing"] = False
+        maze_state["solution_step"] = 0
+        maze_gameplay_row.visible = True
+        maze_solution_row.visible = False
+        # Restore grid to current game state
+        update_maze_grid()
+        page.update()
+
+    def _render_solution_step():
+        """Render the grid for the current solution step."""
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        step = maze_state["solution_step"]
+        solution = mg.solution_path
+        if not solution:
+            return
+        word, tile_path = solution[step]
+        display_word = word.replace("*", "qu")
+        maze_solution_step_display.value = (
+            f"Word {step + 1} of {len(solution)}: {display_word.upper()}"
+        )
+        # Render grid highlighting this word's path
+        tile_w, tile_h = _maze_tile_dims()
+        rows = []
+        path_set = set(tile_path)
+        start_tile = tile_path[0]
+        end_tile = tile_path[-1]
+        for r in range(MAZE_GRID_HEIGHT):
+            row_tiles = []
+            for c in range(MAZE_GRID_WIDTH):
+                pos = (r, c)
+                letter = mg.grid[r][c].replace("*", "qu")
+                if pos == start_tile:
+                    bgcolor = ft.Colors.BLUE_400
+                elif pos == end_tile:
+                    bgcolor = ft.Colors.GREEN_400
+                elif pos in path_set:
+                    bgcolor = ft.Colors.AMBER_200
+                elif pos == mg.exit_tile:
+                    bgcolor = ft.Colors.GREEN_900
+                else:
+                    bgcolor = ft.Colors.GREY_800
+                tile = ft.Container(
+                    content=ft.Text(
+                        letter,
+                        size=max(10, tile_w // 3),
+                        weight=ft.FontWeight.BOLD,
+                        text_align=ft.TextAlign.CENTER,
+                        color=ft.Colors.WHITE,
+                    ),
+                    width=tile_w,
+                    height=tile_h,
+                    bgcolor=bgcolor,
+                    border_radius=tile_h * 0.3,
+                )
+                row_tiles.append(tile)
+            rows.append(ft.Row(controls=row_tiles, spacing=3, tight=True))
+        maze_grid_view.controls = rows
+
+    def maze_solution_prev():
+        """Step back one word in the solution view."""
+        if maze_state["solution_step"] > 0:
+            maze_state["solution_step"] -= 1
+            _render_solution_step()
+            page.update()
+
+    def maze_solution_next():
+        """Step forward one word in the solution view."""
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        if maze_state["solution_step"] < len(mg.solution_path) - 1:
+            maze_state["solution_step"] += 1
+            _render_solution_step()
+            page.update()
 
     def on_input_change(e):
         """
@@ -2647,28 +2986,16 @@ async def main(page: ft.Page):
     settings_icon.on_click = open_settings_dialog
 
     def radiogroup_changed(e):
-        """Handle changes to game mode selection"""
-        # Update game mode text
-        game_mode_text.value = f"Game mode chosen:  {e.control.value}"
-
-        # Update game settings based on selected mode
-        if e.control.value == "Classic":
-            game_mode_detail.value = classic_txt
-            game.settings.playstyle = 0
-            imgtitle.src = "wordiculumsmall.png"
-            deliver_medals()  # Show medals in classic mode
-        elif e.control.value == "Blitz":
-            game_mode_detail.value = blitz_txt
-            game.settings.playstyle = 1
-            hint_visualiser.value = 1
-            imgtitle.src = "wordiculumblitzsmall.png"
-            deliver_medals(True)  # Hide medals in blitz mode
-        elif e.control.value == "Rush":
-            game_mode_detail.value = rush_txt
-            game.settings.playstyle = 2
-            hint_visualiser.value = 1
-            imgtitle.src = "wordiculumrushsmall.png"
-            deliver_medals(True)  # Hide medals in rush mode
+        """Update preview text when user clicks a radio — mode applied on Close."""
+        mode = e.control.value
+        game_mode_text.value = f"Game mode chosen:  {mode}"
+        _mode_detail = {
+            "Classic": classic_txt,
+            "Blitz":   blitz_txt,
+            "Rush":    rush_txt,
+            "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+        }
+        game_mode_detail.value = _mode_detail.get(mode, "")
         page.update()
 
     # Text descriptions for different game modes
@@ -2679,10 +3006,41 @@ async def main(page: ft.Page):
     # UI elements for game mode selection
     game_mode_text = ft.Text()  # Text to display current game mode
     game_mode_detail = ft.Text()  # Text to display game mode details
-    game_mode_select = ft.RadioGroup(content=ft.Column([
-        ft.Radio(value="Classic", label="Classic"),
-        ft.Radio(value="Blitz", label="Blitz"),
-        ft.Radio(value="Rush", label="Rush")]), on_change=radiogroup_changed)
+    radio_container_classic = ft.Container(content=ft.Radio(value="Classic", label="Classic"), padding=4)
+    radio_container_blitz   = ft.Container(content=ft.Radio(value="Blitz",   label="Blitz"),   padding=4)
+    radio_container_rush    = ft.Container(content=ft.Radio(value="Rush",    label="Rush"),    padding=4)
+    radio_container_maze    = ft.Container(content=ft.Radio(value="Maze",    label="Maze"),    padding=4)
+
+    _DIALOG_MODE_KEYS = ["Classic", "Blitz", "Rush", "Maze"]
+    _DIALOG_RADIO_CONTAINERS = [
+        radio_container_classic,
+        radio_container_blitz,
+        radio_container_rush,
+        radio_container_maze,
+    ]
+
+    dialog_close_container = ft.Container(
+        content=ft.ElevatedButton(
+            "Close",
+            icon=ft.Icons.CLOSE,
+            on_click=lambda e: _apply_mode_and_close_dialog(),
+            style=ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT),
+        ),
+        padding=4,
+        alignment=ft.Alignment(0, 0),
+    )
+    # All 5 navigable items in the dialog (4 modes + Close)
+    _DIALOG_NAV_CONTAINERS = [*_DIALOG_RADIO_CONTAINERS, dialog_close_container]
+
+    game_mode_select = ft.RadioGroup(
+        content=ft.Column([
+            radio_container_classic,
+            radio_container_blitz,
+            radio_container_rush,
+            radio_container_maze,
+        ]),
+        on_change=radiogroup_changed,
+    )
 
     # Dialog for selecting game play style
     playstyle_dialog = ft.AlertDialog(
@@ -2696,15 +3054,12 @@ async def main(page: ft.Page):
                     game_mode_select,
                     game_mode_text,
                     game_mode_detail,
+                    dialog_close_container,
                 ],
                 spacing=10,
+                horizontal_alignment=ft.CrossAxisAlignment.END,
             ),
             width=int(round(game.gridstates.true_page_width*0.8, 0)), expand=True,),
-        actions=[
-            ft.TextButton(
-                "Close", on_click=lambda e: close_playstyle_dialog()),
-        ],
-        actions_alignment=ft.MainAxisAlignment.END,
     )
 
     def open_playstyle_dialog(e):
@@ -2712,7 +3067,20 @@ async def main(page: ft.Page):
         on_resize(None)
         if playstyle_dialog not in page.overlay:
             page.overlay.append(playstyle_dialog)
+        # Pre-select the currently active mode
+        _ps_map = {0: "Classic", 1: "Blitz", 2: "Rush"}
+        current_mode = "Maze" if maze_pagelet.visible else _ps_map.get(game.settings.playstyle, "Classic")
+        game_mode_select.value = current_mode
+        game_mode_text.value = f"Game mode chosen:  {current_mode}"
+        _mode_detail = {
+            "Classic": classic_txt,
+            "Blitz":   blitz_txt,
+            "Rush":    rush_txt,
+            "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+        }
+        game_mode_detail.value = _mode_detail.get(current_mode, "")
         playstyle_dialog.open = True
+        dialog_nav["focus"] = _DIALOG_MODE_KEYS.index(current_mode) if current_mode in _DIALOG_MODE_KEYS else 0
         page.update()
 
     def close_playstyle_dialog():
@@ -3032,6 +3400,7 @@ async def main(page: ft.Page):
         divisions=7,
         label="{value}",
         on_change=lambda e: star_size_changed(e),
+        disabled=True,  # prevent Flutter from capturing arrow keys natively
     )
 
     # Text display showing current star size setting
@@ -3059,6 +3428,7 @@ async def main(page: ft.Page):
         divisions=4,
         label="{value}",
         on_change=lambda e: searchlight_changed(e),
+        disabled=True,  # prevent Flutter from capturing arrow keys natively
     )
 
     # Text display showing current searchlight setting
@@ -3201,19 +3571,25 @@ async def main(page: ft.Page):
         page.update()
 
     # Container for backup/restore buttons
-    back_up_restore_container = ft.Container(
-        content=ft.Row([
-            ft.Button(
-                "Backup", on_click=lambda e: page.run_task(backup_game_state)),
-            ft.Button(
-                "Restore", on_click=lambda e: page.run_task(restore_game_state)),
-        ], spacing=10, alignment=ft.MainAxisAlignment.CENTER, wrap=True),
-        padding=ft.Padding.only(
-                                                    left=5,
-                                                    top = 0,
-                                                    right = 5,
-                                                    bottom = 75
-                                                ), margin=2
+    sidebar_backup_btn = ft.Button(
+        "Backup", on_click=lambda e: page.run_task(backup_game_state))
+    sidebar_restore_btn = ft.Button(
+        "Restore", on_click=lambda e: page.run_task(restore_game_state))
+    sidebar_backup_container = ft.Container(content=sidebar_backup_btn, margin=2,
+                                            padding=ft.Padding.only(left=5, right=5))
+    sidebar_restore_container = ft.Container(content=sidebar_restore_btn, margin=2,
+                                             padding=ft.Padding.only(left=5, right=5))
+    sidebar_close_btn = ft.ElevatedButton(
+        "Close",
+        icon=ft.Icons.CLOSE,
+        on_click=lambda e: toggle_sidebar(),
+        style=ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT),
+    )
+    sidebar_close_container = ft.Container(
+        content=sidebar_close_btn,
+        margin=2,
+        padding=ft.Padding.only(left=5, right=5, bottom=75),
+        alignment=ft.Alignment(0, 0),
     )
 
     # Set up theme-related values
@@ -3223,6 +3599,102 @@ async def main(page: ft.Page):
     theme_switch.value = True if settings["theme"] == "light" else False
     switch_label.value = "Light theme" if settings["theme"] == "light" else "Dark theme"
     page.update()
+
+    # Wrap ft.Column sidebar items in ft.Container so bgcolor highlighting works.
+    # ft.Column has no bgcolor; only ft.Container supports it.
+    def _sb_wrap(ctrl: ft.Control) -> ft.Container:
+        return ft.Container(content=ctrl, border_radius=4, padding=4)
+
+    switch_container           = _sb_wrap(switch_container)
+    deadletter_container       = _sb_wrap(deadletter_container)
+    more_settings_container    = _sb_wrap(more_settings_container)
+    play_style_container       = _sb_wrap(play_style_container)
+    share_container            = _sb_wrap(share_container)
+    load_container             = _sb_wrap(load_container)
+    anim_switch_container      = _sb_wrap(anim_switch_container)
+    dicenums_switch_container  = _sb_wrap(dicenums_switch_container)
+    altpath_switch_container   = _sb_wrap(altpath_switch_container)
+    score_bubble_switch_container = _sb_wrap(score_bubble_switch_container)
+    focus_switch_container     = _sb_wrap(focus_switch_container)
+    game_modes_container       = _sb_wrap(game_modes_container)
+
+    # Rebuild bottom_section content so it uses the wrapped containers
+    bottom_section.content = ft.Column(
+        controls=[
+            ft.Row(
+                [more_settings_container, play_style_container],
+                wrap=True, expand_loose=True, expand=True, width=sidebarwidthval * 0.8,
+            ),
+            ft.Row(
+                [share_container, load_container],
+                wrap=True, expand=True, width=sidebarwidthval * 0.8,
+            ),
+        ],
+        width=sidebarwidthval * 0.98,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        expand=True,
+    )
+
+    # Assign keys to sidebar items so scroll_to can locate them
+    switch_container.key          = "sb_0"
+    deadletter_container.key      = "sb_1"
+    star_size_container.key       = "sb_2"
+    searchlight_container.key     = "sb_3"
+    more_settings_container.key   = "sb_4"
+    play_style_container.key      = "sb_5"
+    share_container.key           = "sb_6"
+    load_container.key            = "sb_7"
+    anim_switch_container.key     = "sb_8"
+    dicenums_switch_container.key = "sb_9"
+    altpath_switch_container.key  = "sb_10"
+    score_bubble_switch_container.key = "sb_11"
+    credits_container.key         = "sb_12"
+    focus_switch_container.key    = "sb_13"
+    game_modes_container.key      = "sb_14"
+    sidebar_backup_container.key  = "sb_15"
+    sidebar_restore_container.key = "sb_16"
+    sidebar_close_container.key   = "sb_17"
+
+    SIDEBAR_ITEMS = [
+        {"key": "sb_0",  "container": switch_container,          "type": "toggle",
+         "switch": theme_switch,        "handler": lambda: theme_switch.on_change},
+        {"key": "sb_1",  "container": deadletter_container,      "type": "toggle",
+         "switch": dead_switch,         "handler": lambda: dead_switch.on_change},
+        {"key": "sb_2",  "container": star_size_container,       "type": "slider",
+         "slider": star_size_slider,    "on_change": star_size_changed,
+         "min": 1, "max": 8},
+        {"key": "sb_3",  "container": searchlight_container,     "type": "slider",
+         "slider": searchlight_slider,  "on_change": searchlight_changed,
+         "min": 0, "max": 4},
+        {"key": "sb_4",  "container": more_settings_container,   "type": "button",
+         "action": lambda: open_settings_dialog(None)},
+        {"key": "sb_5",  "container": play_style_container,      "type": "button",
+         "action": lambda: open_playstyle_dialog(None)},
+        {"key": "sb_6",  "container": share_container,           "type": "button",
+         "action": lambda: page.run_task(share_grid)},
+        {"key": "sb_7",  "container": load_container,            "type": "button",
+         "action": lambda: page.run_task(import_grid)},
+        {"key": "sb_8",  "container": anim_switch_container,     "type": "toggle",
+         "switch": do_anim_switch,      "handler": lambda: do_anim_switch.on_change},
+        {"key": "sb_9",  "container": dicenums_switch_container, "type": "toggle",
+         "switch": dicenums_switch,     "handler": lambda: dicenums_switch.on_change},
+        {"key": "sb_10", "container": altpath_switch_container,  "type": "toggle",
+         "switch": altpath_switch,      "handler": lambda: altpath_switch.on_change},
+        {"key": "sb_11", "container": score_bubble_switch_container, "type": "toggle",
+         "switch": score_bubble_switch, "handler": lambda: score_bubble_switch.on_change},
+        {"key": "sb_12", "container": credits_container,         "type": "button",
+         "action": lambda: page.show_dialog(credits_view)},
+        {"key": "sb_13", "container": focus_switch_container,    "type": "toggle",
+         "switch": focus_switch,        "handler": lambda: focus_switch.on_change},
+        {"key": "sb_14", "container": game_modes_container,      "type": "toggle",
+         "switch": game_mode_switch,    "handler": lambda: game_mode_switch.on_change},
+        {"key": "sb_15", "container": sidebar_backup_container,  "type": "button",
+         "action": lambda: page.run_task(backup_game_state)},
+        {"key": "sb_16", "container": sidebar_restore_container, "type": "button",
+         "action": lambda: page.run_task(restore_game_state)},
+        {"key": "sb_17", "container": sidebar_close_container,   "type": "button",
+         "action": lambda: toggle_sidebar()},
+    ]
 
     # Main sidebar container to hold all options and controls
     sidebar = ft.Container(
@@ -3253,11 +3725,14 @@ async def main(page: ft.Page):
                 ft.Divider(),
                 ft.Text("Transfer Everything", size=11,
                         font_family="headersfont"),
-                back_up_restore_container,  # Backup/restore functionality
+                sidebar_backup_container,   # Backup functionality
+                sidebar_restore_container,  # Restore functionality
+                sidebar_close_container,    # Close sidebar
             ],
             width=sidebarwidthval,  # Width based on screen size
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             scroll=ft.ScrollMode.AUTO,  # Enable scrolling if content overflows
+            expand=True,  # Must fill the container height for scroll to be bounded
         ),
         margin=0,
         padding=0,
@@ -3925,6 +4400,12 @@ async def main(page: ft.Page):
                         expand=True,
                         height=game.gridstates.true_page_height,
                         width=game.gridstates.true_page_width,
+                    ),
+                    ft.Container(
+                        content=maze_pagelet,
+                        expand=True,
+                        height=FALLBACK_HEIGHT,
+                        width=FALLBACK_WIDTH,
                     ),
                     main_content,  # Main game interface
                     sidebar,  # Collapsible sidebar
@@ -4634,6 +5115,210 @@ async def main(page: ft.Page):
         winning2.update()
         winning.update()
 
+    def create_maze_tile(letter: str, row: int, col: int,
+                         tile_w: int = 120, tile_h: int = 100,
+                         is_player: bool = False,
+                         is_exit: bool = False,
+                         is_selected: bool = False,
+                         is_cursor: bool = False) -> ft.Container:
+        """
+        Render a single maze tile.
+
+        Visual states (applied in priority order):
+          is_player   -> blue  (player's current position)
+          is_exit     -> green (destination)
+          is_selected -> amber (tile is in current word path)
+          plain       -> theme-appropriate grey
+          is_cursor   -> white border ring (controller cursor, combinable with any state)
+        """
+        if is_player:
+            bgcolor = ft.Colors.BLUE_400
+            text_color = ft.Colors.WHITE
+        elif is_exit:
+            bgcolor = ft.Colors.GREEN_500
+            text_color = ft.Colors.WHITE
+        elif is_selected:
+            bgcolor = ft.Colors.AMBER_400
+            text_color = ft.Colors.BLACK
+        else:
+            if page.theme_mode == ft.ThemeMode.DARK:
+                bgcolor = ft.Colors.BLUE_GREY_700
+                text_color = ft.Colors.WHITE
+            else:
+                bgcolor = ft.Colors.BLUE_GREY_100
+                text_color = ft.Colors.BLACK
+
+        border = ft.border.all(3, ft.Colors.WHITE) if is_cursor else None
+        display_letter = letter.replace("*", "Qu").upper()
+
+        return ft.Container(
+            content=ft.Text(
+                display_letter,
+                size=max(10, int(tile_w * 0.28)),
+                weight=ft.FontWeight.BOLD,
+                color=text_color,
+                text_align=ft.TextAlign.CENTER,
+            ),
+            width=tile_w,
+            height=tile_h,
+            bgcolor=bgcolor,
+            border_radius=tile_h * 0.5,
+            border=border,
+            alignment=ft.Alignment(0, 0),
+            on_click=lambda e, r=row, c=col: maze_tile_clicked(r, c),
+        )
+
+    def _maze_tile_dims() -> tuple[int, int]:
+        """
+        Calculate maze tile width and height from current page dimensions.
+        tile_w = page_width / 12 columns
+        tile_h = (available_height / 6 rows) * 2/3  — keeps all 6 rows on screen at 1080p
+        """
+        tile_w = max(60, int(game.gridstates.true_page_width / MAZE_GRID_WIDTH))
+        chrome_h = 230  # header ~60 + turn counter ~50 + input row ~70 + margins ~50
+        available_h = max(300, game.gridstates.true_page_height - chrome_h)
+        tile_h = max(40, int(available_h / MAZE_GRID_HEIGHT * 2 / 3))
+        return tile_w, tile_h
+
+    def update_maze_grid():
+        """
+        Re-render the full 12x6 maze grid into maze_grid_view.
+        Reads maze_state for current_tile, exit_tile, selected path, and cursor.
+        """
+        mg = maze_state["game"]
+        if mg is None or not mg.grid:
+            return
+
+        tile_w, tile_h = _maze_tile_dims()
+        sel_set = set(tuple(p) for p in maze_state["selected"])
+        cursor = maze_state["cursor"]
+
+        rows = []
+        for row_idx, grid_row in enumerate(mg.grid):
+            tiles = []
+            for col_idx, letter in enumerate(grid_row):
+                pos = (row_idx, col_idx)
+                tile = create_maze_tile(
+                    letter, row_idx, col_idx,
+                    tile_w=tile_w,
+                    tile_h=tile_h,
+                    is_player=(pos == mg.current_tile),
+                    is_exit=(pos == mg.exit_tile),
+                    is_selected=(pos in sel_set and pos != mg.current_tile),
+                    is_cursor=(pos == cursor),
+                )
+                tiles.append(tile)
+            rows.append(ft.Row(controls=tiles, spacing=4, tight=True))
+
+        maze_grid_view.controls = rows
+        maze_grid_view.update()
+
+    def _maze_update_input_display():
+        """Update the word input display text from the current selected path."""
+        mg = maze_state["game"]
+        if mg is None:
+            maze_input_display.value = ""
+            return
+        letters = "".join(
+            mg.grid[r][c].replace("*", "Qu").upper()
+            for r, c in maze_state["selected"]
+        )
+        maze_input_display.value = letters
+
+    _MAZE_BTN_LABELS = ["UNDO", "SUBMIT", "RETREAT +1", "RESTART", "SHUFFLE", "QUIT"]
+
+    def _maze_btn_refs():
+        return [
+            maze_undo_btn, maze_submit_btn, maze_retreat_btn,
+            maze_restart_btn, maze_shuffle_btn, maze_quit_btn,
+        ]
+
+    def _maze_btn_update_focus():
+        """Highlight the focused button and update the input display label."""
+        idx = maze_state["btn_focus"]
+        for i, btn in enumerate(_maze_btn_refs()):
+            btn.bgcolor = ft.Colors.PRIMARY if i == idx else None
+            btn.update()
+        maze_input_display.value = f"\u25ba {_MAZE_BTN_LABELS[idx]} \u25c4"
+        maze_input_display.update()
+
+    def _maze_btn_clear_focus():
+        """Remove all button highlights and restore the word path display."""
+        for btn in _maze_btn_refs():
+            btn.bgcolor = None
+            btn.update()
+        _maze_update_input_display()
+        maze_input_display.update()
+
+    def _maze_btn_activate():
+        """Activate the currently focused button and exit button mode."""
+        idx = maze_state["btn_focus"]
+        maze_state["btn_mode"] = False
+        _maze_btn_clear_focus()
+        if idx == 0:
+            maze_undo()
+            page.update()
+        elif idx == 1:
+            page.run_task(check_maze_move)
+        elif idx == 2:
+            maze_retreat()
+        elif idx == 3:
+            restart_maze_game()
+        elif idx == 4:
+            page.run_task(new_maze_game)
+        elif idx == 5:
+            close_maze_pagelet()
+
+    def _maze_dialog_update_focus():
+        """Highlight the focused win-dialog button."""
+        idx = maze_state["dialog_focus"]
+        btns = maze_state["dialog_buttons"]
+        for i, btn in enumerate(btns):
+            btn.style = ft.ButtonStyle(
+                bgcolor=ft.Colors.PRIMARY_CONTAINER
+            ) if i == idx else None
+            btn.update()
+
+    def _maze_dialog_activate():
+        """Activate the currently focused win-dialog button."""
+        idx = maze_state["dialog_focus"]
+        btns = maze_state["dialog_buttons"]
+        maze_state["dialog_open"] = False
+        maze_state["dialog_buttons"] = []
+        if idx < len(btns):
+            btns[idx].on_click(None)
+
+    def maze_tile_clicked(row: int, col: int):
+        """
+        Handle a tap on a maze tile.
+        Adds the tile to the path if adjacent to the current tip and not already in path.
+        """
+        sel = maze_state["selected"]
+        if not sel:
+            return
+        tip_r, tip_c = sel[-1]
+        pos = (row, col)
+
+        # Ignore: already somewhere in the path
+        if pos in [tuple(p) for p in sel]:
+            return
+
+        # Must be adjacent to the current tip
+        neighbors = {
+            p for p, _ in get_adjacent_positions(
+                tip_r, tip_c,
+                grid_size=MAZE_GRID_WIDTH,
+                grid_height=MAZE_GRID_HEIGHT,
+            )
+        }
+        if pos not in neighbors:
+            return
+
+        sel.append(pos)
+        _maze_update_input_display()
+        update_maze_grid()
+        page.update()
+
     def update_grid(grid_view, game_grid, dice_grid=None, highlighted_positions=None, selected_positions=None, path=None, highlighted_start=None, pinkbubbles=False, valid_next=None, bigarrows=False, opacity_level: float = 1.0, cursor_position=None):
         """Update the visual grid display with directional indicators."""
 
@@ -4747,6 +5432,281 @@ async def main(page: ft.Page):
         on_input_change(None)
         refresh_cursor()
 
+    def handle_maze_keyboard(e: ft.KeyboardEvent):
+        """
+        Handle all keyboard/controller input while the maze pagelet is active.
+
+        Cursor is always on the tip of the current path (maze_state["cursor"]).
+        Arrow keys move the cursor to an adjacent tile in that direction from the tip.
+        """
+        mg = maze_state["game"]
+        if mg is None:
+            return
+
+        key = e.key
+        sel = maze_state["selected"]
+
+        # ── Win dialog navigation (highest priority) ─────────────────────────────
+        if maze_state["dialog_open"]:
+            n = len(maze_state["dialog_buttons"])
+            if n == 0:
+                return
+            if key in ("Arrow Left", "Arrow Right"):
+                delta = -1 if key == "Arrow Left" else 1
+                maze_state["dialog_focus"] = (maze_state["dialog_focus"] + delta) % n
+                _maze_dialog_update_focus()
+                page.update()
+            elif key in ("Enter", "Game Button A", "F6"):
+                _maze_dialog_activate()
+            elif key in ("Escape", "Game Button B"):
+                maze_state["dialog_focus"] = n - 1  # Quit (always last button)
+                _maze_dialog_activate()
+            return
+
+        # ── Solution view navigation ──────────────────────────────────────────────
+        if maze_state["solution_viewing"]:
+            if key == "Arrow Left":
+                maze_solution_prev()
+            elif key == "Arrow Right":
+                maze_solution_next()
+            elif key in ("Enter", "Game Button A", "F6", "Escape", "Game Button B"):
+                exit_solution_view()
+            return
+
+        # ── Button mode: F8 enters, F8/B exits, arrows cycle, A activates ─────────
+        if key in ("F8", "Game Button Y"):
+            if maze_state["btn_mode"]:
+                maze_state["btn_mode"] = False
+                _maze_btn_clear_focus()
+            else:
+                maze_state["btn_mode"] = True
+                maze_state["btn_focus"] = 0
+                _maze_btn_update_focus()
+            page.update()
+            return
+
+        if maze_state["btn_mode"]:
+            if key in ("Escape", "Game Button B"):
+                maze_state["btn_mode"] = False
+                _maze_btn_clear_focus()
+                page.update()
+            elif key == "Arrow Left":
+                maze_state["btn_focus"] = (maze_state["btn_focus"] - 1) % len(_MAZE_BTN_LABELS)
+                _maze_btn_update_focus()
+                page.update()
+            elif key == "Arrow Right":
+                maze_state["btn_focus"] = (maze_state["btn_focus"] + 1) % len(_MAZE_BTN_LABELS)
+                _maze_btn_update_focus()
+                page.update()
+            elif key in ("Enter", "Game Button A", "F6"):
+                _maze_btn_activate()
+            # swallow all other keys in button mode
+            return
+
+        # ── Escape: cancel path back to current tile ───────────────────────────
+        if key in ("Escape", "Game Button B"):
+            if len(sel) > 1:
+                maze_state["selected"] = [mg.current_tile]
+                maze_state["cursor"] = mg.current_tile
+                _maze_update_input_display()
+                update_maze_grid()
+                page.update()
+            return
+
+        # ── Delete/Backspace: undo last tile ───────────────────────────────────
+        if key in ("Delete", "Backspace", "Game Button X"):
+            maze_undo()
+            if maze_state["selected"]:
+                maze_state["cursor"] = maze_state["selected"][-1]
+                update_maze_grid()
+                page.update()
+            return
+
+        # ── Enter: confirm cursor tile or submit ───────────────────────────────
+        if key in ("Enter", "Game Button A", "F6"):
+            cursor = maze_state["cursor"]
+            if cursor is None:
+                return
+            tip = sel[-1] if sel else None
+            if cursor == tip:
+                # Second Enter on tip = submit
+                page.run_task(check_maze_move)
+            else:
+                # Cursor is a neighbor — add it to path (same logic as maze_tile_clicked)
+                maze_tile_clicked(cursor[0], cursor[1])
+                maze_state["cursor"] = maze_state["selected"][-1]
+                update_maze_grid()
+                page.update()
+            return
+
+        # ── Arrow keys: move cursor directionally from path tip ────────────────
+        delta_map = {
+            "Arrow Up":    (-1,  0),
+            "Arrow Down":  ( 1,  0),
+            "Arrow Left":  ( 0, -1),
+            "Arrow Right": ( 0,  1),
+        }
+        if key not in delta_map:
+            return
+
+        dr, dc = delta_map[key]
+        cursor = maze_state["cursor"]
+        if cursor is None:
+            maze_state["cursor"] = mg.current_tile
+            cursor = mg.current_tile
+
+        nr, nc = cursor[0] + dr, cursor[1] + dc
+
+        # Clamp to grid bounds
+        if not (0 <= nr < MAZE_GRID_HEIGHT and 0 <= nc < MAZE_GRID_WIDTH):
+            return
+
+        # Only allow moving to tiles adjacent to the path tip
+        tip = sel[-1] if sel else mg.current_tile
+        neighbors = {
+            p for p, _ in get_adjacent_positions(
+                tip[0], tip[1],
+                grid_size=MAZE_GRID_WIDTH,
+                grid_height=MAZE_GRID_HEIGHT,
+            )
+        }
+        # The cursor can also stay on the tip itself
+        neighbors.add(tip)
+
+        if (nr, nc) not in neighbors:
+            return
+
+        maze_state["cursor"] = (nr, nc)
+        update_maze_grid()
+        page.update()
+
+    def _sidebar_update_focus():
+        """Highlight the focused sidebar item and scroll to it."""
+        idx = sidebar_nav["focus"]
+        for i, item in enumerate(SIDEBAR_ITEMS):
+            focused = i == idx
+            item["container"].bgcolor = ft.Colors.PRIMARY_CONTAINER if focused else None
+            item["container"].border = ft.border.all(2, ft.Colors.PRIMARY) if focused else None
+            item["container"].update()
+
+    def _sidebar_activate():
+        """Activate the currently focused sidebar item."""
+        item = SIDEBAR_ITEMS[sidebar_nav["focus"]]
+        if item["type"] == "toggle":
+            sw = item["switch"]
+            sw.value = not sw.value
+            handler = item["handler"]()   # lambda returns the on_change callable
+            if handler is not None:
+                class _Ev:
+                    control: object = None
+                ev = _Ev()
+                ev.control = sw
+                handler(ev)
+            sw.update()
+        elif item["type"] == "slider":
+            pass  # sliders activated via left/right, not A
+        elif item["type"] == "button":
+            item["action"]()
+
+    def _sidebar_scroll_to_focus():
+        """Scroll the sidebar so the focused item is visible."""
+        idx = sidebar_nav["focus"]
+        # Approximate 80px per item slot.  Subtract half the visible height so the
+        # focused item lands near the middle of the viewport rather than at the top.
+        offset = max(0, idx * 80 - 200)
+        try:
+            sidebar.content.scroll_to(offset=offset, duration=200)  # type: ignore[union-attr]
+        except Exception:
+            pass
+
+    def _sidebar_nav_key(key: str):
+        """Route a key press to sidebar navigation."""
+        n = len(SIDEBAR_ITEMS)
+        if key == "Arrow Up":
+            sidebar_nav["focus"] = (sidebar_nav["focus"] - 1) % n
+            _sidebar_update_focus()
+            page.update()
+            _sidebar_scroll_to_focus()
+        elif key == "Arrow Down":
+            sidebar_nav["focus"] = (sidebar_nav["focus"] + 1) % n
+            _sidebar_update_focus()
+            page.update()
+            _sidebar_scroll_to_focus()
+        elif key in ("Arrow Left", "Arrow Right"):
+            item = SIDEBAR_ITEMS[sidebar_nav["focus"]]
+            if item["type"] == "slider":
+                sl = item["slider"]
+                delta = -1 if key == "Arrow Left" else 1
+                new_val = max(item["min"], min(item["max"], (sl.value or 0) + delta))
+                if new_val != sl.value:
+                    sl.value = new_val
+                    class _Ev:
+                        control: object = None
+                    ev = _Ev()
+                    ev.control = sl
+                    item["on_change"](ev)
+                    sl.update()
+                    page.update()
+            elif item["type"] == "toggle":
+                _sidebar_activate()
+
+    def _dialog_nav_update_focus():
+        """Highlight the focused item; update mode preview only for items 0–3."""
+        idx = dialog_nav["focus"]
+        for i, c in enumerate(_DIALOG_NAV_CONTAINERS):
+            c.bgcolor = ft.Colors.PRIMARY_CONTAINER if i == idx else None
+            c.update()
+        if idx < len(_DIALOG_MODE_KEYS):  # mode item — update preview
+            mode = _DIALOG_MODE_KEYS[idx]
+            game_mode_select.value = mode
+            _mode_detail = {
+                "Classic": classic_txt,
+                "Blitz":   blitz_txt,
+                "Rush":    rush_txt,
+                "Maze":    "Navigate a 12\u00d76 letter grid by spelling words. Reach the exit tile in the fewest turns.",
+            }
+            game_mode_text.value = f"Game mode chosen:  {mode}"
+            game_mode_detail.value = _mode_detail[mode]
+            game_mode_text.update()
+            game_mode_detail.update()
+
+    def _apply_mode_and_close_dialog():
+        """Close sidebar/pagelet, apply game_mode_select.value, close dialog."""
+        mode = game_mode_select.value or "Classic"
+        _ps_map = {0: "Classic", 1: "Blitz", 2: "Rush"}
+        current_mode = "Maze" if maze_pagelet.visible else _ps_map.get(game.settings.playstyle, "Classic")
+        close_playstyle_dialog()
+        if mode == current_mode:
+            page.update()
+            return
+        if sidebar.visible:
+            toggle_sidebar()
+        if maze_pagelet.visible:
+            close_maze_pagelet()
+        if mode == "Maze":
+            open_maze_pagelet()  # handles its own page.update()
+        elif mode == "Classic":
+            game.settings.playstyle = 0
+            imgtitle.src = "wordiculumsmall.png"
+            deliver_medals()
+            page.update()
+        elif mode == "Blitz":
+            game.settings.playstyle = 1
+            hint_visualiser.value = 1
+            imgtitle.src = "wordiculumblitzsmall.png"
+            deliver_medals(True)
+            page.update()
+        elif mode == "Rush":
+            game.settings.playstyle = 2
+            hint_visualiser.value = 1
+            imgtitle.src = "wordiculumrushsmall.png"
+            deliver_medals(True)
+            page.update()
+
+    def _dialog_nav_confirm():
+        """Controller A/Enter: apply the D-pad-focused mode and close dialog."""
+        _apply_mode_and_close_dialog()
+
     def on_controller_key(e: ft.KeyboardEvent):
         """
         Handle keyboard / gamepad input for cursor-based grid navigation.
@@ -4754,27 +5714,64 @@ async def main(page: ft.Page):
         Suggested Xbox / generic controller mapping (Windows/Linux)
         ──────────────────────────────────────────────────────────────────────
         D-pad / Arrow keys   Move cursor  (first press activates controller mode)
+                             Sidebar open: navigate sidebar items
+                             Playstyle dialog open: cycle radio options
         A  / F6              Select tile at cursor
+                             Sidebar open: activate focused item
+                             Playstyle dialog open: confirm selection
         B  / Escape          Backtrack one tile  (or close dialog / deactivate cursor)
+                             Sidebar open: close sidebar
         X  / F7              Clear entire selection
-        Y  / F8              Submit current word
+        Y  / F8              Submit word (Classic)
+        LT / F1              Open / close sidebar (navigable with D-pad)
+        LB / F3              Open / close Settings dialog
+        RT / F9              Open / close Scores pagelet
         RB / F2              Hint  (Classic mode, ≥77% completion)
-        LB / F3              Open / close Settings
         Start / F4           New Game  (idle)  |  End Game  (active)
-        Back  / F5           Open / close Play Style dialog
+        Back  / F5           Open / close Play Style dialog (navigable with D-pad)
         ──────────────────────────────────────────────────────────────────────
-        F6/F7/F8 are used (not Enter/Delete/Space) to avoid conflicts with
-        the word input text field.
-        Use Steam Input (added as non-Steam game) to map controller buttons.
+        Maze mode: Y/F8 enters button-focus mode (D-pad cycles buttons, A activates)
+        ──────────────────────────────────────────────────────────────────────
+        Steam Input mapping: add as non-Steam game, map LT→F1, RT→F9.
+        F6/F7/F8 avoid conflicts with the word input text field.
         """
+        # Maze mode intercepts all keyboard input when the pagelet is active
+        if maze_pagelet.visible:
+            handle_maze_keyboard(e)
+            return
+
         key = e.key
+
+        # Sidebar navigation — intercepts all keys while sidebar is open
+        if sidebar.visible:
+            if key in ("Escape", "Game Button B", "F1"):
+                toggle_sidebar()
+                page.update()
+            elif key in ("F6", "Game Button A", "Enter"):
+                _sidebar_activate()
+            elif key in ("Arrow Up", "Arrow Down", "Arrow Left", "Arrow Right"):
+                _sidebar_nav_key(key)
+            return
+
+        # Playstyle dialog navigation
+        if getattr(playstyle_dialog, "open", False):
+            if key in ("Arrow Up", "Arrow Down"):
+                n = len(_DIALOG_NAV_CONTAINERS)
+                delta = -1 if key == "Arrow Up" else 1
+                dialog_nav["focus"] = (dialog_nav["focus"] + delta) % n
+                _dialog_nav_update_focus()
+                page.update()
+            elif key in ("Enter", "Game Button A", "F6"):
+                _dialog_nav_confirm()
+            elif key in ("Escape", "Game Button B"):
+                close_playstyle_dialog()
+                page.update()
+            return
 
         # Helper: is any dialog overlay currently open?
         def _dialog_open():
-            return (
-                getattr(settings_dialog, "open", False) or
-                getattr(playstyle_dialog, "open", False)
-            )
+            # playstyle_dialog is handled by its own guard above — never open here
+            return getattr(settings_dialog, "open", False)
 
         # ── Global: Escape closes any open dialog ────────────────────────────
         if key in ("Escape", "Game Button B"):
@@ -4787,6 +5784,18 @@ async def main(page: ft.Page):
             # Fall through to in-game backtrack logic below
 
         # ── Global shortcuts (work regardless of controller-mode active flag) ─
+        if key in ("F1",):
+            toggle_sidebar()
+            if sidebar.visible:
+                sidebar_nav["focus"] = 0
+                _sidebar_update_focus()
+            page.update()
+            return
+
+        if key in ("F9",):
+            toggle_scores_pagelet(None)
+            return
+
         if key in ("F3", "Game Button Left1"):
             # Settings – only accessible when no game is running (mirrors UI)
             if not game.state:
@@ -5717,6 +6726,212 @@ async def main(page: ft.Page):
     # Update the game mode display if necessary
     new_game_btn.on_click = new_game
 
+    async def new_maze_game():
+        """
+        Two-phase maze startup:
+
+        Phase 1 (blocks briefly):
+          Generate grid -> place start/exit -> reachability BFS.
+          Repositions start/exit up to 20 times if unreachable.
+          Falls back to full grid regeneration if still failing.
+          Shows the grid as soon as a valid path exists.
+
+        Phase 2 (background, non-blocking):
+          Runs bfs_optimal in a thread to find the minimum turn count.
+          Updates the 'Best: N' display when complete.
+          Player can already interact with the grid during this phase.
+        """
+        # Cancel any in-flight par task from a previous game
+        if maze_state["par_task"] is not None and not maze_state["par_task"].done():
+            maze_state["par_task"].cancel()
+
+        # Reset state
+        maze_state["selected"] = []
+        maze_state["cursor"] = None
+        maze_state["game"] = None
+        maze_state["history"] = []
+        maze_state["solution_viewing"] = False
+        maze_state["solution_step"] = 0
+        maze_state["btn_mode"] = False
+        maze_state["btn_focus"] = 0
+        maze_state["dialog_open"] = False
+        maze_state["dialog_buttons"] = []
+        maze_state["dialog_focus"] = 1
+        maze_gameplay_row.visible = True
+        maze_solution_row.visible = False
+        maze_turn_display.value = "Turns: 0  |  Best: —"
+        maze_input_display.value = ""
+        maze_grid_view.controls = []
+        page.update()
+
+        MAX_REPOSITION = 20
+        MAX_REGEN = 5
+
+        for _regen in range(MAX_REGEN):
+            mg = MazeGame(game._trie, game.full_dict)
+            await asyncio.to_thread(mg.generate_grid)
+
+            for _attempt in range(MAX_REPOSITION):
+                mg.place_start_exit()
+                assert mg.start_tile is not None and mg.exit_tile is not None
+                reachable = await asyncio.to_thread(
+                    mg.bfs_reachable, mg.start_tile, mg.exit_tile
+                )
+                if reachable:
+                    break
+            else:
+                continue  # try a fresh grid
+
+            # Reachable - hand control to the player
+            maze_state["game"] = mg
+            assert mg.current_tile is not None
+            maze_state["selected"] = [mg.current_tile]
+            maze_state["cursor"] = mg.current_tile
+            update_maze_grid()
+            maze_turn_display.value = "Turns: 0  |  Best: —"
+            page.update()
+
+            # Phase 2 - calculate optimal turns in background
+            async def _calculate_par(mg=mg):
+                assert mg.start_tile is not None and mg.exit_tile is not None
+                opt = await asyncio.to_thread(
+                    mg.bfs_optimal, mg.start_tile, mg.exit_tile
+                )
+                if opt is not None and maze_state["game"] is mg:
+                    mg.optimal_turns = opt
+                    turns = mg.turns_taken
+                    maze_turn_display.value = f"Turns: {turns}  |  Best: {opt}"
+                    maze_turn_display.update()
+
+            maze_state["par_task"] = asyncio.create_task(_calculate_par())
+            return  # success
+
+        # All regen attempts failed
+        show_snack(page, "Could not generate a solvable maze. Please try again.")
+        close_maze_pagelet()
+
+    async def check_maze_move():
+        """
+        Validate the current selected path as a word-move.
+        Always costs 1 turn (valid or not).
+        On valid: move player to last tile, check for win.
+        On invalid: show snackbar, reset path to current tile.
+        """
+        mg = maze_state["game"]
+        if mg is None:
+            return
+        path = list(maze_state["selected"])
+        if len(path) < 2:
+            show_snack(page, "Trace a path first — tap tiles to spell a word.")
+            return
+
+        is_valid, word = mg.validate_move(path)
+        mg.turns_taken += 1
+
+        if not is_valid:
+            # Reset path to current tile only
+            maze_state["selected"] = [mg.current_tile]
+            _maze_update_input_display()
+            update_maze_grid()
+            best_str = f"{mg.optimal_turns}" if mg.optimal_turns is not None else "—"
+            maze_turn_display.value = f"Turns: {mg.turns_taken}  |  Best: {best_str}"
+            show_snack(page, f"Not a valid word — turn wasted (turn {mg.turns_taken})")
+            page.update()
+            return
+
+        # Valid move — push to history and advance player
+        maze_state["history"].append(mg.current_tile)
+        mg.current_tile = path[-1]
+        maze_state["selected"] = [mg.current_tile]
+        maze_state["cursor"] = mg.current_tile
+        _maze_update_input_display()
+        update_maze_grid()
+        best_str = f"{mg.optimal_turns}" if mg.optimal_turns is not None else "—"
+        maze_turn_display.value = f"Turns: {mg.turns_taken}  |  Best: {best_str}"
+        page.update()
+
+        if mg.is_win():
+            await show_maze_win()
+            return
+
+        # Check for dead end
+        if not mg.get_moves_from(mg.current_tile):
+            show_snack(page, "Dead end! No valid moves from here. Retreat (+1 turn) or Restart.")
+
+    async def show_maze_win():
+        """
+        Display the win result. Waits for bfs_optimal to finish if still running
+        (extremely unlikely — player must have moved very fast).
+        """
+        mg = maze_state["game"]
+        if mg is None:
+            return
+
+        # Wait for par if not yet known
+        if mg.optimal_turns is None and maze_state["par_task"] is not None:
+            try:
+                await maze_state["par_task"]
+            except asyncio.CancelledError:
+                pass
+
+        turns_over = mg.turns_taken - mg.optimal_turns if mg.optimal_turns is not None else 0
+        medal = mg.get_medal(turns_over)
+        best_val = mg.optimal_turns if mg.optimal_turns is not None else "?"
+
+        result_dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text(f"\U0001f389 {medal}!", size=24, weight=ft.FontWeight.BOLD,
+                          text_align=ft.TextAlign.CENTER),
+            content=ft.Column(
+                controls=[
+                    ft.Text(
+                        f"Turns: {mg.turns_taken}  |  Best: {best_val}",
+                        size=18,
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                ],
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            actions_alignment=ft.MainAxisAlignment.CENTER,
+        )
+
+        def _close_dialog_and(action):
+            result_dialog.open = False
+            maze_state["dialog_open"] = False
+            maze_state["dialog_buttons"] = []
+            page.update()
+            action()
+
+        win_show_sol_btn = ft.TextButton(
+            "Show Solution",
+            on_click=lambda e: _close_dialog_and(enter_solution_view),
+        )
+        win_restart_btn = ft.TextButton(
+            "Restart",
+            on_click=lambda e: _close_dialog_and(restart_maze_game),
+        )
+        win_new_map_btn = ft.TextButton(
+            "New Map",
+            on_click=lambda e: _close_dialog_and(lambda: page.run_task(new_maze_game)),
+        )
+        win_quit_btn = ft.TextButton(
+            "Quit",
+            on_click=lambda e: _close_dialog_and(close_maze_pagelet),
+        )
+
+        result_dialog.actions = [win_show_sol_btn, win_restart_btn, win_new_map_btn, win_quit_btn]
+
+        maze_state["dialog_buttons"] = [win_show_sol_btn, win_restart_btn, win_new_map_btn, win_quit_btn]
+        maze_state["dialog_focus"] = 1   # default to Restart
+        maze_state["dialog_open"] = True
+
+        if result_dialog not in page.overlay:
+            page.overlay.append(result_dialog)
+        result_dialog.open = True
+        page.update()
+        _maze_dialog_update_focus()  # buttons must be on the page before calling update()
+
     async def show_all_words(e):
         show_all_btn.disabled = True
         on_resize(None)
@@ -5957,6 +7172,9 @@ async def main(page: ft.Page):
         This function changes the sidebar's visibility and updates the toggle button icon accordingly.
         """
         sidebar.visible = not sidebar.visible  # Toggle visibility
+        if sidebar.visible:
+            sidebar_nav["focus"] = 0
+            _sidebar_update_focus()
         toggle_button.icon = (
             ft.Icons.CLOSE
             if sidebar.visible
