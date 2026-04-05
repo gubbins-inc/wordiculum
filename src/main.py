@@ -3600,6 +3600,41 @@ async def main(page: ft.Page):
     switch_label.value = "Light theme" if settings["theme"] == "light" else "Dark theme"
     page.update()
 
+    # Wrap ft.Column sidebar items in ft.Container so bgcolor highlighting works.
+    # ft.Column has no bgcolor; only ft.Container supports it.
+    def _sb_wrap(ctrl: ft.Control) -> ft.Container:
+        return ft.Container(content=ctrl, border_radius=4, padding=4)
+
+    switch_container           = _sb_wrap(switch_container)
+    deadletter_container       = _sb_wrap(deadletter_container)
+    more_settings_container    = _sb_wrap(more_settings_container)
+    play_style_container       = _sb_wrap(play_style_container)
+    share_container            = _sb_wrap(share_container)
+    load_container             = _sb_wrap(load_container)
+    anim_switch_container      = _sb_wrap(anim_switch_container)
+    dicenums_switch_container  = _sb_wrap(dicenums_switch_container)
+    altpath_switch_container   = _sb_wrap(altpath_switch_container)
+    score_bubble_switch_container = _sb_wrap(score_bubble_switch_container)
+    focus_switch_container     = _sb_wrap(focus_switch_container)
+    game_modes_container       = _sb_wrap(game_modes_container)
+
+    # Rebuild bottom_section content so it uses the wrapped containers
+    bottom_section.content = ft.Column(
+        controls=[
+            ft.Row(
+                [more_settings_container, play_style_container],
+                wrap=True, expand_loose=True, expand=True, width=sidebarwidthval * 0.8,
+            ),
+            ft.Row(
+                [share_container, load_container],
+                wrap=True, expand=True, width=sidebarwidthval * 0.8,
+            ),
+        ],
+        width=sidebarwidthval * 0.98,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        expand=True,
+    )
+
     # Assign keys to sidebar items so scroll_to can locate them
     switch_container.key          = "sb_0"
     deadletter_container.key      = "sb_1"
