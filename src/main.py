@@ -3732,6 +3732,7 @@ async def main(page: ft.Page):
             width=sidebarwidthval,  # Width based on screen size
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             scroll=ft.ScrollMode.AUTO,  # Enable scrolling if content overflows
+            expand=True,  # Must fill the container height for scroll to be bounded
         ),
         margin=0,
         padding=0,
