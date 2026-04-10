@@ -771,18 +771,8 @@ async def main(page: ft.Page):
     # Searchlight effect size
     game.settings.searchlight_divisor = settings["searchlight_divisor"]
 
-    # Set responsive design constants based on screen size
-    if game.gridstates.true_page_width > 750:
-        ph_const = 1.3  # Height proportion constant for larger screens
-    else:
-        ph_const = 1.1  # Height proportion constant for smaller screens
-
     # Calculate title image width based on screen size
-    if game.gridstates.true_page_width >= 450:
-        imgw = 270  # Fixed width for larger screens
-    else:
-        # Proportional width for smaller screens
-        imgw = int(round(game.gridstates.true_page_width * 0.55, 0))
+    imgw = calc_layout(page_width, page_height)["logo_w"]
 
     # Set container heights and font sizes based on screen height
     if game.gridstates.true_page_height > 600:
@@ -4101,9 +4091,8 @@ async def main(page: ft.Page):
             )
             page.update()
 
-    # Calculate height for progress bar based on grid size
-    full_grid_height = int(
-        round((((game.gridstates.true_page_height / 16) * ph_const)+5)*4, 0))
+    # Calculate height for progress bar based on grid size (= grid_w since grid is square)
+    full_grid_height = calc_layout(page_width, page_height)["grid_w"]
 
     # Container for progress bar background
     outer_container = ft.Container(
@@ -4483,7 +4472,7 @@ async def main(page: ft.Page):
             controls=[found_words_display2],
             scroll=ft.ScrollMode.AUTO,  # Enable scrolling if content exceeds container height
             spacing=6,  # Space between elements in the column
-            width=FALLBACK_WIDTH-game.gridstates.true_page_width,
+            width=calc_layout(page_width, page_height)["right_panel_w"],
         ),
         expand=True,
         height=container_height,  # Fixed height based on screen size
@@ -4517,7 +4506,7 @@ async def main(page: ft.Page):
                                                     right = 5,
                                                     bottom = 5,
                                                 ),
-        width=FALLBACK_WIDTH-game.gridstates.true_page_width
+        width=calc_layout(page_width, page_height)["right_panel_w"]
     )
 
     # Create a container for the duplicate content
