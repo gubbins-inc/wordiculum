@@ -215,7 +215,7 @@ async def _run_splash_tile(tile: ft.Container, srcs: list[str], dismissed: async
         await asyncio.sleep(0.7)
 
 
-async def _run_flet_splash(page: ft.Page) -> None:
+async def _run_flet_splash(page: ft.Page, settings: dict | None = None) -> None:
     """
     Arcade attract screen shown before the game UI is built.
     Blocks until the user presses any key or clicks.
@@ -224,6 +224,18 @@ async def _run_flet_splash(page: ft.Page) -> None:
 
     def _dismiss(e=None):
         dismissed.set()
+
+    # --- Attract music ---
+    _attract_playing = False
+    if AUDIO_ENABLED and (settings is None or settings.get("sound_on", True)):
+        _attract_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "assets", "sounds", "attract.mp3"
+        )
+        if os.path.exists(_attract_path):
+            pygame.mixer.music.load(_attract_path)
+            pygame.mixer.music.set_volume(0.5)
+            pygame.mixer.music.play(loops=-1)
+            _attract_playing = True
 
     # --- Background tile layer ---
     _tile_srcs = _get_tile_srcs()
@@ -364,7 +376,10 @@ async def _run_flet_splash(page: ft.Page) -> None:
             press_start.update()
             await asyncio.sleep(0.5)
 
-    # Cancel tile tasks and fade out
+    # Stop attract music and cancel tile tasks
+    if _attract_playing:
+        pygame.mixer.music.stop()
+
     for t in tile_tasks:
         t.cancel()
 
@@ -418,7 +433,7 @@ async def main(page: ft.Page):
     page_width, page_height = await wait_for_dimensions(page)
 
     # Arcade attract screen — blocks until user presses any key/button.
-    await _run_flet_splash(page)
+    await _run_flet_splash(page, settings)
 
     page.padding = 13  # Set padding around the page content
     # page.window.width = 420
@@ -2419,7 +2434,10 @@ async def main(page: ft.Page):
         sound_label.value = f"Sound {'On' if settings['sound_on'] else 'Off'}"
         if AUDIO_ENABLED:
             if settings["sound_on"]:
-                pygame.mixer.music.unpause()
+                if pygame.mixer.music.get_busy():
+                    pygame.mixer.music.unpause()
+                else:
+                    pygame.mixer.music.play(loops=-1)
             else:
                 pygame.mixer.music.pause()
         page.update()
@@ -4689,7 +4707,7 @@ async def main(page: ft.Page):
     _SFX: dict[str, pygame.mixer.Sound] = {}
     if AUDIO_ENABLED:
         for _snd_name in ("addaletter", "alreadyfound", "bigword",
-                          "completegame", "notaword", "wordaccepted"):
+                          "completegame", "newgame", "notaword", "wordaccepted"):
             _snd_path = os.path.join(_snd_dir, f"{_snd_name}.mp3")
             if os.path.exists(_snd_path):
                 _SFX[_snd_name] = pygame.mixer.Sound(_snd_path)
@@ -4697,7 +4715,8 @@ async def main(page: ft.Page):
         if os.path.exists(_theme_path):
             pygame.mixer.music.load(_theme_path)
             pygame.mixer.music.set_volume(0.35)
-            pygame.mixer.music.play(loops=-1)
+            if settings.get("sound_on", True):
+                pygame.mixer.music.play(loops=-1)
 
     def play(name: str) -> None:
         """Play a named SFX non-blocking. No-op if audio off or sound missing."""
@@ -5690,6 +5709,7 @@ async def main(page: ft.Page):
         if (i, j) in game.gridstates.selected_positions:
             return
         game.gridstates.selected_positions.append((i, j))
+        play("addaletter")
         grid = game.gridstates.grid
         if grid is None:
             return
@@ -6585,6 +6605,7 @@ async def main(page: ft.Page):
                             game.gridstates.selected_positions = []
                 else:
                     # If no word was found or matched
+                    play("notaword")
                     message_display.value = "Word not in list!"
                     message_display.color = ft.Colors.RED
                     undo_selection(None)
@@ -6898,6 +6919,7 @@ async def main(page: ft.Page):
         Args:
             e: Button click event object
         """
+        play("newgame")
         asyncio.create_task(wordlistcheck())
         # Reset game state and UI
         undo_selection(None)  # Clear any selected letters
