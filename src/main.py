@@ -4533,19 +4533,6 @@ async def main(page: ft.Page):
         visible=False  # Initially hidden
     )
 
-    mid_gap_logo = ft.Container(
-        width=386,
-        content=ft.Image(
-            src="logodown.png",
-            width=386,
-            fit=ft.BoxFit.CONTAIN,
-        ),
-        alignment=ft.Alignment.TOP_CENTER,
-        left=0,
-        top=0,
-        visible=False,
-    )
-
     # --- Landscape/portrait sync helpers ---
     def sync_found_words(text):
         """Update both portrait and landscape found words displays."""
@@ -4634,7 +4621,6 @@ async def main(page: ft.Page):
         ft.SafeArea(
             ft.Stack(
                 [
-                    mid_gap_logo,
                     ft.Container(
                         content=scores_pagelet,
                         expand=True,
