@@ -813,12 +813,15 @@ async def main(page: ft.Page):
     # Wrap title image in container
     imgtitle_container = ft.Container(imgtitle)
 
+    _init_lo = calc_layout(page_width, page_height)
+    _init_score_bar_w = _init_lo["score_bar_w"]
+
     # Create score display text component
     score_display = ft.Text(
         f"Score: {game.scores.total_score}",
         size=scoresize,
         font_family="headersfont",
-        width=game.gridstates.true_page_width*0.85,
+        width=_init_score_bar_w,
         text_align=ft.TextAlign.CENTER,
         max_lines=1,
         overflow=ft.TextOverflow.ELLIPSIS,
@@ -833,7 +836,7 @@ async def main(page: ft.Page):
         color=ft.Colors.TERTIARY_CONTAINER,
         value=0.05,
         height=30,
-        width=game.gridstates.true_page_width*0.85,
+        width=_init_score_bar_w,
         border_radius=10,
     )
 
@@ -843,7 +846,7 @@ async def main(page: ft.Page):
         color=ft.Colors.PRIMARY_CONTAINER,
         value=1,
         height=30,
-        width=game.gridstates.true_page_width*0.85,
+        width=_init_score_bar_w,
         border_radius=10,
     )
 
@@ -853,14 +856,14 @@ async def main(page: ft.Page):
         color=ft.Colors.YELLOW_700,
         value=0.04,
         height=30,
-        width=game.gridstates.true_page_width*0.85,
+        width=_init_score_bar_w,
         border_radius=10,
     )
 
     # Container for score display
     score_display_container = ft.Container(
         content=score_display,
-        width=game.gridstates.true_page_width*0.85,
+        width=_init_score_bar_w,
         border=ft.Border.all(1, ft.Colors.ON_TERTIARY_CONTAINER),
         border_radius=10,
         alignment=ft.Alignment.CENTER,
@@ -870,7 +873,7 @@ async def main(page: ft.Page):
     # Container for score visualizer
     score_vis_container = ft.Container(
         content=score_visualiser,
-        width=game.gridstates.true_page_width*0.85,
+        width=_init_score_bar_w,
         alignment=ft.Alignment.CENTER,
         height=30,
         border_radius=10,
@@ -887,7 +890,7 @@ async def main(page: ft.Page):
 
     score_stack = ft.Stack(
         controls=score_stack_controls,
-        width=game.gridstates.true_page_width*0.85,
+        width=_init_score_bar_w,
         alignment=ft.Alignment.CENTER,
         height=30,
     )
@@ -4529,7 +4532,7 @@ async def main(page: ft.Page):
         ),
         right=0,
         top=0,
-        width=500,
+        width=calc_layout(page_width, page_height)["right_panel_w"],
         visible=False  # Initially hidden
     )
 
@@ -4547,7 +4550,9 @@ async def main(page: ft.Page):
         return int(round(game.gridstates.true_page_width * 0.98, 0))
 
     def _landscape_wl_width():
-        return int(round(FALLBACK_WIDTH - game.gridstates.true_page_width * 0.98, 0))
+        w = game.gridstates.true_page_width or FALLBACK_WIDTH
+        h = game.gridstates.true_page_height or FALLBACK_HEIGHT
+        return calc_layout(w, h)["right_panel_w"]
 
     def set_word_list_content(make_controls, **column_kwargs):
         """Set content for both word lists using a factory that creates controls.
@@ -4613,7 +4618,7 @@ async def main(page: ft.Page):
             horizontal_alignment=ft.CrossAxisAlignment.START,
             spacing=10,
         ),
-        width=FALLBACK_HEIGHT,
+        width=calc_layout(page_width, page_height)["left_panel_w"],
     )
 
     # Add main UI components to page
@@ -4624,14 +4629,10 @@ async def main(page: ft.Page):
                     ft.Container(
                         content=scores_pagelet,
                         expand=True,
-                        height=game.gridstates.true_page_height,
-                        width=game.gridstates.true_page_width,
                     ),
                     ft.Container(
                         content=maze_pagelet,
                         expand=True,
-                        height=FALLBACK_HEIGHT,
-                        width=FALLBACK_WIDTH,
                     ),
                     main_content,  # Main game interface
                     sidebar,  # Collapsible sidebar
