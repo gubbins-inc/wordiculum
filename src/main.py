@@ -494,101 +494,49 @@ async def main(page: ft.Page):
         return star_size, spacing
 
     def on_resize(e):
-        """
-        Handles the resize event of the page.
-        This function adjusts the dimensions of the game grid and tiles based on the
-        new dimensions of the page. It updates the grid view and recalculates the 
-        tile dimensions to ensure they fit within the new page size. Additionally, 
-        it updates the grid with the current game state and refreshes the page.
-        Args:
-            e: The event object containing information about the resize event.
-        """
-        def get_page_dimensions():
-            """Deck: always return fixed dims from settings or fallback."""
-            settings = load_settings()
-            stored_width, stored_height = settings["page_dims"]
-            if stored_width >= MIN_DIM and stored_height >= MIN_DIM:
-                dim = min(stored_width, stored_height)
-                return dim, dim
-            return FALLBACK_HEIGHT, FALLBACK_HEIGHT
+        """Update layout whenever the window is resized."""
+        w = int(page.width or FALLBACK_WIDTH)
+        h = int(page.height or FALLBACK_HEIGHT)
 
-        # Get and set dimensions
-        width, height = get_page_dimensions()
+        game.gridstates.true_page_width  = w
+        game.gridstates.true_page_height = h
 
-        game.gridstates.true_page_width = width
-        game.gridstates.true_page_height = height
-
-        # Update container widths based on new dimensions
         set_container_widths()
 
-        # Deck: always landscape tile size
-        tile_size = int(round(game.gridstates.true_page_width * 1.85, 0))
-        if tile_size > 1200:
-            tile_size = 1200
-        if tile_size < 1000:
-            tile_size = 1000
-        _tile_px = int(round(tile_size / 16, 0)) * 1.3  # rendered px per tile
-        _gw = int(4 * _tile_px + 3 * 5)                 # 4 tiles + 3 spacing gaps
-        _cw = _gw + 76                                    # unified left-column width
+        # Recalculate grid tile dimensions from the same formula
+        lo      = calc_layout(w, h)
+        tile_px = lo["tile_px"]
+        grid_w  = lo["grid_w"]
+        cont_w  = lo["cont_w"]
 
-        input_row.width = _cw
+        game.gridstates.letter_tile_dims = [tile_px * 16, 1.0]
 
-        # Update stored tile dimensions
-        game.gridstates.letter_tile_dims = [tile_size, 1.3]
-        grid_container.width = _cw   # tight around grid + progress bar (no centering gap)
+        grid_container.width = cont_w
+        input_row.width      = cont_w
 
-        # Clear and reset grid view controls
         grid_view.controls.clear()
-        grid_view.width = _gw
+        grid_view.width = grid_w
 
-        # Calculate valid next positions if there are selected positions
         valid_next = None
         if game.gridstates.selected_positions:
-            valid_next = [(pos, direction) for pos, direction in get_adjacent_positions(
-                game.gridstates.selected_positions[-1][0],
-                game.gridstates.selected_positions[-1][1]
-            )]
+            last = game.gridstates.selected_positions[-1]
+            valid_next = [(pos, d) for pos, d in get_adjacent_positions(last[0], last[1])]
 
-        # Deck: found words + stats live in a single RHS column so they
-        # share the available height instead of being positioned independently.
-        _right_w = 500
-        _stats_h = 260
-        _viewport_h = page.height or page.window.height or FALLBACK_HEIGHT
-        _right_gap = 5
-        _available_right_h = max(320, int(_viewport_h) - 10)
-        _found_h = max(120, _available_right_h - _stats_h - _right_gap)
-        _logo_w = 386
-        _logo_left = 450
-
-        right_stuff.visible = not scores_pagelet.visible
-        right_stuff.width = _right_w
-        right_stuff.height = _available_right_h
-        duplicate_found_words_container.width = _right_w
-        duplicate_found_words_container.height = _found_h
-
-        duplicate_word_list.width = _right_w
-        duplicate_word_list.height = _stats_h
-
-        mid_gap_logo.visible = not scores_pagelet.visible
-        mid_gap_logo.left = _logo_left
-        mid_gap_logo.height = _available_right_h
-
-        word_list.visible = False
+        right_stuff.visible           = not scores_pagelet.visible
+        word_list.visible             = False
         found_words_container.visible = False
 
         page.update()
 
-        # Update grid display with current game state
         update_grid(
             grid_view,
             game.gridstates.grid,
             game.gridstates.dice_grid,
             selected_positions=game.gridstates.selected_positions,
             highlighted_positions=set(),
-            valid_next=valid_next
+            valid_next=valid_next,
         )
 
-        # Update big word progress display
         big_word_progress_updater(do_proc=True)
 
     page.on_resize = on_resize
