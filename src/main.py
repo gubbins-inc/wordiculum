@@ -129,6 +129,42 @@ async def wait_for_dimensions(page):
     return FALLBACK_HEIGHT, FALLBACK_HEIGHT
 
 
+def calc_layout(page_width: int, page_height: int) -> dict:
+    """
+    Derive all responsive layout values from actual page dimensions.
+    Returns a dict consumed by set_container_widths and on_resize.
+    """
+    right_panel_w = max(300, min(int(page_width * 0.27), 520))
+    left_panel_w  = page_width - right_panel_w
+
+    # Tile size — constrained by whichever axis is tighter
+    # 420px is the estimated vertical budget for non-grid UI (header + score +
+    # controls + input + stats + spacing).  Tune if layout shifts at runtime.
+    tile_from_h = (page_height - 420) / 4
+    tile_from_w = (left_panel_w - 80) / 4
+    tile_px     = max(75, min(int(min(tile_from_h, tile_from_w)), 140))
+
+    grid_w  = 4 * tile_px + 3 * 5      # 4 tiles + 3 gaps of 5px
+    cont_w  = grid_w + 76              # grid + progress bar column
+
+    logo_w      = max(200, min(int(left_panel_w * 0.28), 360))
+    sidebar_w   = max(280, min(int(page_width * 0.22), 440))
+    sidebar_h   = int(page_height * 0.85)
+    score_bar_w = int(left_panel_w * 0.85)
+
+    return {
+        "right_panel_w": right_panel_w,
+        "left_panel_w":  left_panel_w,
+        "tile_px":        tile_px,
+        "grid_w":         grid_w,
+        "cont_w":         cont_w,
+        "logo_w":         logo_w,
+        "sidebar_w":      sidebar_w,
+        "sidebar_h":      sidebar_h,
+        "score_bar_w":    score_bar_w,
+    }
+
+
 def preload_ui():
     """
     Create a simple preloading UI to display while waiting for dimensions.
