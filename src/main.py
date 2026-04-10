@@ -572,179 +572,154 @@ async def main(page: ft.Page):
             - Triggers page updates
             - Updates grid view layout
         """
-        # Set animation and UI element visibility preferences from switch states
-        game.settings.do_animations = do_anim_switch.value
-        game.settings.show_dice_nums = dicenums_switch.value
-        game.settings.show_alt_paths = altpath_switch.value
+        # Apply switch states to game settings
+        game.settings.do_animations      = do_anim_switch.value
+        game.settings.show_dice_nums     = dicenums_switch.value
+        game.settings.show_alt_paths     = altpath_switch.value
         game.settings.show_score_bubbles = score_bubble_switch.value
 
-        # Deck: fixed landscape dimensions
-        width_holder = FALLBACK_WIDTH
-        height_holder = FALLBACK_HEIGHT
+        w  = game.gridstates.true_page_width  or FALLBACK_WIDTH
+        h  = game.gridstates.true_page_height or FALLBACK_HEIGHT
+        lo = calc_layout(w, h)
 
-        # Sidebar: always landscape (25%)
-        sidebarwidthval = int(round(width_holder * 0.25, 0))
+        right_panel_w = lo["right_panel_w"]
+        left_panel_w  = lo["left_panel_w"]
+        tile_px       = lo["tile_px"]
+        grid_w        = lo["grid_w"]
+        cont_w        = lo["cont_w"]
+        logo_w        = lo["logo_w"]
+        sidebar_w     = lo["sidebar_w"]
+        sidebar_h     = lo["sidebar_h"]
+        score_bar_w   = lo["score_bar_w"]
 
-        # Set title image width
-        if width_holder >= 450:
-            imgtitle.width = 380  # Larger for Deck TV display
-        else:
-            imgtitle.width = int(round(width_holder * 0.55, 0))
+        full_grid_h = grid_w  # 4×4 grid is square
 
-        # Set height proportion constant based on window height
-        if height_holder > 750:
-            ph_const = 1.3  # Larger constant for taller windows
-        else:
-            ph_const = 1.1  # Smaller constant for shorter windows
+        # --- Tile encoding ---
+        game.gridstates.letter_tile_dims = [tile_px * 16, 1.0]
 
-        # Deck: always landscape tile size
-        tile_size = int(round(game.gridstates.true_page_width * 1.85, 0))
-        if tile_size > 1200:
-            tile_size = 1200
-        if tile_size < 1000:
-            tile_size = 1000
+        # --- Logo ---
+        imgtitle.width = logo_w
 
-        # Store letter tile dimensions for later use
-        game.gridstates.letter_tile_dims = [tile_size, ph_const]
+        # --- Score display font ---
+        scoresize = max(14, min(20, round(w / 20, 0)))
+        score_display.size = scoresize
 
-        # Tile-based grid dimensions — keeps progress bar height matched to actual grid
-        _tile_px = int(round(tile_size / 16, 0)) * ph_const
-        _gw = int(4 * _tile_px + 3 * 5)  # 4 tiles + 3 spacing gaps (grid is square)
-        _cw = _gw + 76                     # unified left-column width
-        full_grid_height = _gw             # 4×4 grid is square so height == width
-
-        # Adjust font sizes based on window height
-        if height_holder > 600:
-            score_display.size = 20
-            found_words_display.size = 16
+        # --- Found words font ---
+        if h > 600:
+            found_words_display.size  = 16
             found_words_display2.size = 16
         else:
-            score_display.size = 16
-            found_words_display.size = 12
+            found_words_display.size  = 12
             found_words_display2.size = 12
 
-        # Progress bar matches actual grid height
-        outer_container.height = full_grid_height
-        markers_container.height = full_grid_height
-        progress_stack.height = full_grid_height
+        # --- Progress bar (height = grid height) ---
+        outer_container.height   = full_grid_h
+        markers_container.height = full_grid_h
+        progress_stack.height    = full_grid_h
 
-        # Calculate width for containers — all derived from tile-based _gw/_cw
-        main_content.width = game.gridstates.true_page_width
-        main_content.alignment = ft.Alignment.TOP_LEFT
-        main_content.padding = ft.Padding.only(left=55)
-        found_words_container.height = full_grid_height/2
-        # Set widths for various UI containers
-        sidebar.width = sidebarwidthval
-        found_words_container.width = _cw
+        # --- Grid and input ---
+        grid_container.width = cont_w
+        input_row.width      = cont_w
+
+        # --- Header and controls ---
+        main_header_row.width        = cont_w
+        controls_layout.width        = cont_w
+        controls_layout.margin       = ft.Margin.only(left=0, top=0, right=0, bottom=0)
+        buttonmessagecontainer.width = cont_w
+
+        # --- Score bar group ---
+        score_stack.width             = score_bar_w
+        score_vis_container.width     = score_bar_w
+        score_display_container.width = score_bar_w
+        score_visualiser.width        = score_bar_w
+        hint_visualiser.width         = score_bar_w
+        score_under.width             = score_bar_w
+        score_display.width           = score_bar_w
+
+        # --- Main content panel ---
+        main_content.width   = left_panel_w
+        main_content.padding = ft.Padding.only(left=40)
+
+        # --- Found words containers (left column) ---
+        container_h = h * (0.12 if h > 600 else 0.085)
+        found_words_container.height = container_h
+        found_words_container.width  = cont_w
         if isinstance(found_words_container.content, ft.Column):
-            found_words_container.content.width = _cw
+            found_words_container.content.width = cont_w
+        word_list.width  = cont_w
+        word_list.height = full_grid_h / 2
         if isinstance(word_list.content, ft.Column):
-            word_list.content.width = _cw
-        word_list.width = _cw
-        word_list.height = full_grid_height/2
-        slider_container.width = int(round(game.gridstates.true_page_width/2))
-        dialog_width = int(round(game.gridstates.true_page_width * 0.95, 0))
-        playstyle_width = int(round(game.gridstates.true_page_width * 0.8, 0))
+            word_list.content.width = cont_w
+
+        # --- Right panel ---
+        viewport_h = page.height or FALLBACK_HEIGHT
+        right_h    = max(320, int(viewport_h) - 10)
+        right_stuff.width  = right_panel_w
+        right_stuff.height = right_h
+        duplicate_found_words_container.width  = right_panel_w
+        duplicate_found_words_container.height = max(120, right_h - 265)
+        duplicate_word_list.width  = right_panel_w
+        duplicate_word_list.height = 260
+
+        # --- Sidebar ---
+        sidebar.width  = sidebar_w
+        sidebar.height = sidebar_h
+
+        # --- Sidebar sub-containers ---
+        more_settings_container.width = int(sidebar_w * 0.3)
+        play_style_container.width    = int(sidebar_w * 0.3)
+        share_container.width         = int(sidebar_w * 0.3)
+        load_container.width          = int(sidebar_w * 0.3)
+        bottom_section.padding        = ft.Padding.only(left=int(sidebar_w * 0.1))
+        bottom_section.width          = int(sidebar_w * 0.95)
+
+        # --- Dialogs ---
+        slider_container.width = int(w / 2)
+        dialog_width    = int(w * 0.95)
+        playstyle_width = int(w * 0.8)
         if isinstance(settings_dialog.content, ft.Container):
             settings_dialog.content.width = dialog_width
         if isinstance(playstyle_dialog.content, ft.Container):
             playstyle_dialog.content.width = playstyle_width
-        more_settings_container.width = int(round(sidebarwidthval * 0.3, 0))
-        play_style_container.width = int(round(sidebarwidthval * 0.3, 0))
-        share_container.width = int(round(sidebarwidthval * 0.3, 0))
-        load_container.width = int(round(sidebarwidthval * 0.3, 0))
-
-        # Set padding and widths for bottom section
-        bottom_section.padding = ft.Padding.only(left=sidebarwidthval*0.1)
-        bottom_section.width = int(round(sidebarwidthval * 0.95, 0))
-
-        # Set widths for score-related containers — match the grid content area
-        score_stack.width = _cw
-        score_vis_container.width = _cw
-        score_display_container.width = _cw
-        score_visualiser.width = _cw
-        hint_visualiser.width = _cw
-        score_under.width = _cw
-        score_display.width = _cw
-
-        # Set sidebar height
-        sidebar.height = int(round(height_holder * .85, 0))
-
-        # scores pagelet sizing
-        scores_pagelet.width = FALLBACK_WIDTH
-        scores_pagelet.alignment = ft.Alignment.TOP_CENTER
-        scores_pagelet.height = FALLBACK_HEIGHT
-        scores_tabs.width = int(round(FALLBACK_WIDTH * 0.96, 0))
-        scores_tabs.height = int(round(FALLBACK_HEIGHT * 0.9, 0))
-        # scores_tabs.grid_items.width = int(round(game.gridstates.true_page_height * 0.4, 0))
-        playerdetails.width = int(round(FALLBACK_WIDTH * 0.96, 0))
-
-        # Update detailed help dialog dimensions if it exists
         try:
             if detailed_help in page.overlay:
                 if isinstance(detailed_help.content, ft.Container):
-                    detailed_help.content.height = int(
-                        round(height_holder * 0.8, 0))
-                    detailed_help.content.width = int(round(width_holder * 0.8, 0))
+                    detailed_help.content.height = int(h * 0.8)
+                    detailed_help.content.width  = int(w * 0.8)
         except (AttributeError, TypeError, NameError):
             pass
 
-        # Set found words container height based on window height
-        if height_holder > 600:
-            container_height = game.gridstates.true_page_height * \
-                0.12  # Larger height for taller screens
-        else:
-            container_height = game.gridstates.true_page_height * \
-                0.085  # Smaller height for shorter screens
-        found_words_container.height = container_height
+        # --- Scores pagelet ---
+        scores_pagelet.width  = w
+        scores_pagelet.height = h
+        scores_tabs.width     = int(w * 0.96)
+        scores_tabs.height    = int(h * 0.9)
+        playerdetails.width   = int(w * 0.96)
 
-        # Calculate star size and spacing metrics
+        # --- Stars ---
         starsize, star_spacing = calculate_star_metrics(imgtitle.width)
-
-        # Update star spacing in logo stack
         if isinstance(logostack.controls[1], ft.Row):
             logostack.controls[1].spacing = star_spacing
         if isinstance(logostack.controls[2], ft.Row):
             logostack.controls[2].spacing = star_spacing
-
-        # Update dimensions for all stars
         for star in top_row_stars + bottom_row_stars:
-            star.width = starsize
+            star.width  = starsize
             star.height = starsize
             if isinstance(star.content, ft.Image):
-                star.content.width = starsize
+                star.content.width  = starsize
                 star.content.height = starsize
             star.update()
 
-        # Calculate and set score display font size
-        scoresize = round(game.gridstates.true_page_width/20, 0)
-        scoresize = max(14, min(20, scoresize))  # Clamp between 14 and 20
-        score_display.size = scoresize
-
-        # Update control layout dimensions
-        main_header_row.width = _cw
-        controls_layout.width = _cw
-        controls_layout.margin = ft.Margin.only(
-                                                    left = -9,
-                                                    top = 0,
-                                                    right = 0,
-                                                    bottom = 0,
-                                                )
-        buttonmessagecontainer.width = _cw
         page.update()
 
-        # Update big word progress
+        # Rebuild local grid_view (local variable — does not affect closure grid_view)
         big_word_progress_updater()
-
-        # Create new grid view with updated dimensions
         grid_view = ft.Column(
             spacing=5,
             controls=[],
-            width=int(round(game.gridstates.true_page_width * 0.4, 0)),
-            expand=True
+            width=grid_w,
+            expand=True,
         )
-
-        # Update grid display and refresh page
         update_grid(grid_view, game.gridstates.grid, game.gridstates.dice_grid)
         page.update()
 
