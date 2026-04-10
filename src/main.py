@@ -115,18 +115,19 @@ class Countdown(ft.Text):
             self.on_complete()  # Call the on_complete callback when timer ends
 
 
-async def wait_for_dimensions(page):
+async def wait_for_dimensions(page) -> tuple[int, int]:
     """
-    Deck version: reads page_dims from settings and returns the shorter dimension
-    for both width and height (grid column width = actual screen height = 1080).
-    No polling, no dimension detection, no saveback.
+    Poll page.width / page.height until Flet reports real values,
+    then return (width, height) as integers.
+    Falls back to FALLBACK_WIDTH × FALLBACK_HEIGHT after ~1 second.
     """
-    settings = load_settings()
-    stored_width, stored_height = settings["page_dims"]
-    if stored_width >= MIN_DIM and stored_height >= MIN_DIM:
-        dim = min(stored_width, stored_height)
-        return dim, dim
-    return FALLBACK_HEIGHT, FALLBACK_HEIGHT
+    for _ in range(20):
+        w = page.width
+        h = page.height
+        if w and h and w >= MIN_DIM and h >= MIN_DIM:
+            return int(w), int(h)
+        await asyncio.sleep(0.05)
+    return FALLBACK_WIDTH, FALLBACK_HEIGHT
 
 
 def calc_layout(page_width: int, page_height: int) -> dict:
