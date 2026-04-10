@@ -8,7 +8,7 @@
     "find_plurals": true,
     "reveal_longest": true,
     "high_score": [
-        7,
+        98,
         0,
         0
     ],
@@ -27,5 +27,6 @@
     "show_score_bubbles": true,
     "uuid": false,
     "leaderboardoptin": false,
-    "nickname": false
+    "nickname": false,
+    "sound_on": true
 }

@@ -8,6 +8,7 @@ data structure for efficient word finding. UI built with Flet for responsive int
 import flet as ft
 import pygame
 import random
+import math
 import os
 import json
 import asyncio
@@ -146,6 +147,237 @@ pygame.mixer.init()
 pygame.mixer.set_num_channels(8)
 
 
+_SPLASH_W, _SPLASH_H = 1920, 1080  # reference fullscreen dimensions
+
+
+def _get_tile_srcs() -> list[str]:
+    """Return Flet asset src paths for every PNG inside assets/tiles/."""
+    try:
+        tiles_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "tiles")
+        return [
+            f"tiles/{f}"
+            for f in os.listdir(tiles_dir)
+            if f.lower().endswith(".png")
+        ]
+    except Exception:
+        return []
+
+
+def _make_splash_tile(size: int, srcs: list[str]) -> ft.Container:
+    """Create one image tile for the splash background."""
+    src = random.choice(srcs) if srcs else ""
+    return ft.Container(
+        content=ft.Image(src=src, width=size, height=size),
+        width=size,
+        height=size,
+        left=_SPLASH_W // 2 - size // 2,
+        top=_SPLASH_H // 2 - size // 2,
+        opacity=0,
+        scale=ft.Scale(0.2),
+        animate_opacity=ft.Animation(700, ft.AnimationCurve.EASE_IN_OUT),
+        animate_scale=ft.Animation(2400, ft.AnimationCurve.EASE_OUT),
+        animate_position=ft.Animation(2400, ft.AnimationCurve.EASE_OUT),
+    )
+
+
+async def _run_splash_tile(tile: ft.Container, srcs: list[str], dismissed: asyncio.Event, delay: float) -> None:
+    """Lifecycle for one background tile: zoom outward, fade, repeat."""
+    await asyncio.sleep(delay)
+    size = tile.width or 80
+    while not dismissed.is_set():
+        # Pick a new random tile image each cycle
+        if srcs:
+            tile.content.src = random.choice(srcs)  # type: ignore[union-attr]
+
+        # Reset to centre (no animation yet — opacity 0 so invisible)
+        tile.left = _SPLASH_W // 2 - size // 2
+        tile.top = _SPLASH_H // 2 - size // 2
+        tile.scale = ft.Scale(0.2)
+        tile.opacity = 0
+        tile.update()
+
+        await asyncio.sleep(0.05)  # let reset settle before triggering animation
+
+        # Launch outward
+        angle = random.uniform(0, 2 * math.pi)
+        dist = random.uniform(250, 650)
+        tile.left = _SPLASH_W // 2 + math.cos(angle) * dist - size // 2
+        tile.top = _SPLASH_H // 2 + math.sin(angle) * dist - size // 2
+        tile.scale = ft.Scale(random.uniform(1.2, 2.8))
+        tile.opacity = random.uniform(0.45, 0.85)
+        tile.update()
+
+        await asyncio.sleep(2.4)  # travel time
+
+        # Fade out
+        tile.opacity = 0
+        tile.update()
+        await asyncio.sleep(0.7)
+
+
+async def _run_flet_splash(page: ft.Page) -> None:
+    """
+    Arcade attract screen shown before the game UI is built.
+    Blocks until the user presses any key or clicks.
+    """
+    dismissed = asyncio.Event()
+
+    def _dismiss(e=None):
+        dismissed.set()
+
+    # --- Background tile layer ---
+    _tile_srcs = _get_tile_srcs()
+    tile_sizes = [50, 60, 70, 80, 90, 100, 60, 75, 55, 85, 65, 95, 70, 80, 60]
+    tiles = [_make_splash_tile(s, _tile_srcs) for s in tile_sizes]
+    tile_stack = ft.Stack(controls=tiles, expand=True)
+
+    # --- Foreground UI ---
+    logo_wrap = ft.Container(
+        content=ft.Image(src="assets/animlogo.gif", width=700),
+        alignment=ft.Alignment(0, 0),
+        opacity=0,
+        scale=ft.Scale(4),
+        animate_opacity=ft.Animation(600, ft.AnimationCurve.EASE_OUT),
+        animate_scale=ft.Animation(900, ft.AnimationCurve.BOUNCE_OUT),
+    )
+    subtitle = ft.Text(
+        "A WORD DISCOVERY PUZZLE GAME",
+        size=16,
+        font_family="headersfont",
+        color="#00ffcc",
+        text_align=ft.TextAlign.CENTER,
+        opacity=0,
+        animate_opacity=ft.Animation(600, ft.AnimationCurve.EASE_IN),
+    )
+    pbar = ft.ProgressBar(value=0, width=500, color="#00d4ff", bgcolor="#0d0d2e")
+    loading_label = ft.Text(
+        "LOADING",
+        size=18,
+        font_family="headersfont",
+        color="#ff0055",
+        text_align=ft.TextAlign.CENTER,
+    )
+    progress_area = ft.Container(
+        content=ft.Column(
+            controls=[pbar, loading_label],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=12,
+        ),
+        opacity=0,
+        animate_opacity=ft.Animation(500, ft.AnimationCurve.EASE_IN),
+    )
+    press_start = ft.Text(
+        "PRESS START",
+        size=30,
+        weight=ft.FontWeight.BOLD,
+        font_family="headersfont",
+        color="#00ffcc",
+        text_align=ft.TextAlign.CENTER,
+        visible=False,
+    )
+    any_key_hint = ft.Text(
+        "or press any key",
+        size=14,
+        color=ft.Colors.WHITE38,
+        text_align=ft.TextAlign.CENTER,
+        visible=False,
+    )
+
+    # Stack: dark bg → tiles → UI column
+    splash = ft.Stack(
+        controls=[
+            ft.Container(bgcolor="#050510", expand=True, on_click=_dismiss),
+            tile_stack,
+            ft.Container(
+                expand=True,
+                on_click=_dismiss,
+                content=ft.Column(
+                    controls=[
+                        ft.Container(expand=True),
+                        logo_wrap,
+                        ft.Container(height=16),
+                        subtitle,
+                        ft.Container(height=60),
+                        progress_area,
+                        ft.Container(
+                            content=ft.Column(
+                                controls=[press_start, any_key_hint],
+                                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                spacing=6,
+                            ),
+                            alignment=ft.Alignment(0, 0),
+                        ),
+                        ft.Container(expand=True),
+                    ],
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    expand=True,
+                ),
+            ),
+        ],
+        expand=True,
+    )
+
+    page.controls.append(splash)
+    page.update()
+
+    prev_keyboard = page.on_keyboard_event
+    page.on_keyboard_event = lambda e: _dismiss()
+
+    # Kick off per-tile animation tasks (staggered starts)
+    tile_tasks = [
+        asyncio.create_task(_run_splash_tile(t, _tile_srcs, dismissed, i * 0.22))
+        for i, t in enumerate(tiles)
+    ]
+
+    # Slam logo in
+    await asyncio.sleep(0.05)
+    logo_wrap.opacity = 1
+    logo_wrap.scale = ft.Scale(1)
+    logo_wrap.update()
+
+    await asyncio.sleep(0.7)
+    subtitle.opacity = 1
+    subtitle.update()
+
+    await asyncio.sleep(0.5)
+    progress_area.opacity = 1
+    progress_area.update()
+
+    # Fake progress bar fills over ~3 seconds
+    for i in range(1, 101):
+        if dismissed.is_set():
+            break
+        pbar.value = i / 100
+        pbar.update()
+        await asyncio.sleep(0.03)
+
+    if not dismissed.is_set():
+        progress_area.visible = False
+        progress_area.update()
+        press_start.opacity = 1.0
+        press_start.visible = True
+        any_key_hint.visible = True
+        page.update()
+
+        while not dismissed.is_set():
+            press_start.opacity = 0.0 if press_start.opacity else 1.0
+            press_start.update()
+            await asyncio.sleep(0.5)
+
+    # Cancel tile tasks and fade out
+    for t in tile_tasks:
+        t.cancel()
+
+    splash.animate_opacity = ft.Animation(300, ft.AnimationCurve.EASE_OUT)
+    splash.opacity = 0
+    splash.update()
+    await asyncio.sleep(0.35)
+
+    page.on_keyboard_event = prev_keyboard
+    page.controls.remove(splash)
+    page.update()
+
+
 async def main(page: ft.Page):
     """
     Main function to set up and run the Wordiculum game using Flet.
@@ -182,14 +414,11 @@ async def main(page: ft.Page):
     page.window.height = FALLBACK_HEIGHT
     page.update()
 
-    # Show the preloading UI
-    page.add(preload_ui())
-
-    # Get dimensions from settings (no polling or detection on Deck).
+    # Get dimensions from settings (instant on Deck — reads from saved settings).
     page_width, page_height = await wait_for_dimensions(page)
 
-    # Clear the preloading UI
-    page.controls.clear()
+    # Arcade attract screen — blocks until user presses any key/button.
+    await _run_flet_splash(page)
 
     page.padding = 13  # Set padding around the page content
     # page.window.width = 420
@@ -1942,7 +2171,7 @@ async def main(page: ft.Page):
     word_input = ft.TextField(
         label="Enter word",  # Label for the input field
         expand=True,  # Allow the input field to take up available horizontal space
-        on_change=on_input_change
+        disabled=True,
     )
 
     # Message Display (for feedback like "Found word" or "Word not in list")
@@ -2349,7 +2578,6 @@ async def main(page: ft.Page):
 
                 # Enable game controls
                 game.state = True
-                word_input.disabled = False
                 submit_btn.disabled = False
                 progress_container.height = 0
 
@@ -3320,11 +3548,9 @@ async def main(page: ft.Page):
     )
 
     # Action Buttons
-    submit_btn = ft.Button("Submit")  # Button to submit entered words
-    new_game_btn = ft.Button("New Game")  # Button to start a new game
-    show_all_btn = ft.Button(
-        "End Game"
-    )  # Button to end the current game and show all words
+    submit_btn = ft.Button("Submit", style=_no_focus_overlay)
+    new_game_btn = ft.Button("New Game", style=_no_focus_overlay)
+    show_all_btn = ft.Button("End Game", style=_no_focus_overlay)
 
     # Input row
     input_row = ft.Container(content=ft.Row(
@@ -3789,6 +4015,7 @@ async def main(page: ft.Page):
     # Toggle button for help/hints functionality
     toggle_button2 = ft.IconButton(
         icon=ft.Icons.QUESTION_MARK,
+        style=_no_focus_overlay,
     )
 
     # Toggle button for sidebar visibility
@@ -6173,8 +6400,6 @@ async def main(page: ft.Page):
                         game.gridstates.selected_positions = []
                         return
                     word_input.value = ""  # Clear the input field
-                    if focus_switch.value:
-                        page.run_task(word_input.focus)  # Auto-focus the input field if enabled
                     game.words.wordcomplete = True
                     on_input_change(e)
                     undo_selection(None)
@@ -6368,8 +6593,6 @@ async def main(page: ft.Page):
                             game.gridstates.dice_grid)
 
             word_input.value = ""  # Clear the input field
-            if focus_switch.value:
-                page.run_task(word_input.focus)  # Auto-focus the input field if enabled
 
             # Display a snackbar with the feedback message
             show_snack(page, message_display.value, bgcolor=message_display.color)
@@ -6523,7 +6746,6 @@ async def main(page: ft.Page):
 
     # Function to end the rush game
     def end_rush_game():
-        word_input.disabled = True  # Disable word entry
         submit_btn.disabled = True  # Disable the submit button
         update_settings_icon()
 
@@ -6537,7 +6759,6 @@ async def main(page: ft.Page):
         """
         End the Blitz game when the timer reaches zero.
         """
-        word_input.disabled = True  # Disable word entry
         submit_btn.disabled = True  # Disable the submit button
         update_settings_icon()
 
@@ -6709,7 +6930,6 @@ async def main(page: ft.Page):
         prog_task = asyncio.create_task(prog())
 
         # Enable user input controls
-        word_input.disabled = False
         submit_btn.disabled = False
 
         # Generate new grid asynchronously using a separate thread
@@ -7010,7 +7230,6 @@ async def main(page: ft.Page):
         """
         if game.state != False:  # Proceed only if the game is active
             game.state = False  # Set game state to ended
-            word_input.disabled = True  # Disable word entry
             submit_btn.disabled = True  # Disable the submit button
             update_settings_icon()
             found_words_container.height = (
@@ -7743,81 +7962,4 @@ async def main(page: ft.Page):
 
 
 if __name__ == "__main__":
-    import sys
-    import os
-    import threading
-    import subprocess
-    from http.server import HTTPServer, BaseHTTPRequestHandler
-
-    _html_path = next((p for p in [
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "splash.html"),
-        os.path.join(os.getcwd(), "assets", "splash.html"),
-    ] if os.path.exists(p)), None)
-
-    if _html_path:
-        try:
-            with open(_html_path, "rb") as _f:
-                _html_bytes = _f.read()
-
-            _ready = threading.Event()
-
-            class _SplashHandler(BaseHTTPRequestHandler):
-                def do_GET(self):
-                    if self.path == "/ready":
-                        _ready.set()
-                        self.send_response(200)
-                        self.send_header("Access-Control-Allow-Origin", "*")
-                        self.end_headers()
-                    elif self.path == "/":
-                        self.send_response(200)
-                        self.send_header("Content-Type", "text/html; charset=utf-8")
-                        self.end_headers()
-                        self.wfile.write(_html_bytes)
-                    else:
-                        self.send_response(404)
-                        self.end_headers()
-
-                def log_message(self, format, *args):
-                    pass  # suppress server noise
-
-            _server = HTTPServer(("127.0.0.1", 0), _SplashHandler)
-            _port = _server.server_address[1]
-            threading.Thread(target=_server.serve_forever, daemon=True).start()
-
-            _kiosk_args = ["--kiosk", "--noerrdialogs", "--disable-infobars", "--no-first-run", f"http://127.0.0.1:{_port}/"]
-            _proc = None
-            for _cmd in (
-                ["chromium"],
-                ["chromium-browser"],
-                ["google-chrome"],
-                ["google-chrome-stable"],
-                [r"C:\Program Files\Google\Chrome\Application\chrome.exe"],
-                [r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"],
-                ["flatpak", "run", "org.chromium.Chromium"],
-            ):
-                try:
-                    _proc = subprocess.Popen(_cmd + _kiosk_args)
-                    break
-                except FileNotFoundError:
-                    continue
-
-            if _proc is not None:
-                # Block until keypress signals ready, or Chromium exits on its own
-                while not _ready.is_set():
-                    try:
-                        _proc.wait(timeout=0.1)
-                        break  # Chromium exited by other means
-                    except subprocess.TimeoutExpired:
-                        pass
-                _proc.terminate()
-                try:
-                    _proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    _proc.kill()
-
-            _server.shutdown()
-
-        except Exception:
-            pass  # Any failure here — just skip the splash and start normally
-
     ft.run(main, assets_dir="assets")

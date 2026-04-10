@@ -1,0 +1,33 @@
+{
+    "theme": "dark",
+    "show_max_score": true,
+    "auto_focus": false,
+    "word_length_min": 2,
+    "current_grid": null,
+    "restore_method": 0,
+    "find_plurals": true,
+    "reveal_longest": true,
+    "high_score": [
+        0,
+        0,
+        0
+    ],
+    "page_dims": [
+        0,
+        0
+    ],
+    "do_animations": true,
+    "medals": [
+        0
+    ],
+    "dead_letters": false,
+    "undefined_filter": false,
+    "star_size_divisor": 12,
+    "searchlight_divisor": 1,
+    "show_dice_nums": true,
+    "show_alt_paths": true,
+    "show_score_bubbles": true,
+    "uuid": null,
+    "leaderboardoptin": false,
+    "nickname": null
+}

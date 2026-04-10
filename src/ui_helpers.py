@@ -45,7 +45,8 @@ def create_icon_button(icon, tooltip, on_click, icon_color=ft.Colors.BLUE_GREY_4
         icon_color=icon_color,
         tooltip=tooltip,
         rotate=rotate,
-        on_click=on_click
+        on_click=on_click,
+        style=ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT),
     )
 
 

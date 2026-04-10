@@ -6,13 +6,14 @@
 ## Quick Reference
 
 - **Project**: `C:\Users\brave\Documents\python\flet_app\Wordiculum`
-- **Main source file**: `src/main.py` (~5,800 lines after all 20 items)
-- **Config file**: `src/config.py` (~370 lines — constants, lookup tables, default settings)
-- **Game logic file**: `src/game_logic.py` (~865 lines — Trie, WordiculumGame, word lookup)
-- **Persistence file**: `src/persistence.py` (~510 lines — settings, game state, encryption, wordlist update, serialization helpers)
+- **Main source file**: `src/main.py` (~6,538 lines in master; ~7,291 lines with maze mode in `feature/maze-mode`)
+- **Maze logic file**: `src/maze_logic.py` (~290 lines — MazeGame class; exists only in `feature/maze-mode` branch)
+- **Config file**: `src/config.py` (~386 lines — constants, lookup tables, default settings)
+- **Game logic file**: `src/game_logic.py` (~846 lines — Trie, WordiculumGame, word lookup)
+- **Persistence file**: `src/persistence.py` (~522 lines — settings, game state, encryption, wordlist update, serialization helpers)
 - **Leaderboard file**: `src/leaderboard.py` (~265 lines — API calls, LeaderboardManager, submissions)
 - **Scoring file**: `src/scoring.py` (~147 lines — medal grouping, title calculation, point logic)
-- **UI Helpers file**: `src/ui_helpers.py` (~160 lines — pure UI utilities, grid adjacency, text transforms)
+- **UI Helpers file**: `src/ui_helpers.py` (~174 lines — pure UI utilities, grid adjacency, text transforms)
 - **Assessment document**: `docs/technical_assessment.md`
 - **Framework**: Flet 0.27.6 (Python to Flutter), targeting Android
 - **No test suite exists** — all verification is manual (run the app, exercise features)
@@ -603,3 +604,37 @@ All improvements from the technical assessment have been implemented.
 **Windows config path note**:
 - Persistence uses `FLET_APP_STORAGE_DATA` with fallback to `assets` (`src/persistence.py`).
 - For the built Windows app, the most likely live config path is `C:\\Users\\brave\\AppData\\Roaming\\gubbins_inc\\Wordiculum\\`.
+
+---
+
+## Maze Mode — COMPLETE (branch: feature/maze-mode)
+
+**Branch**: `feature/maze-mode` | **Worktree**: `.worktrees/feature-maze-mode/` | **Commits**: 15
+
+**What was built**: Full Maze game mode. Player navigates a 12×6 letter grid by spelling valid words, moving from a start edge tile to an exit edge tile in the fewest turns.
+
+### Files changed from master
+
+| File | Change |
+|------|--------|
+| `src/maze_logic.py` | **New** (~290 lines) — MazeGame class |
+| `src/main.py` | +~750 lines — maze_state, create_maze_tile, update_maze_grid, maze_pagelet, new_maze_game, check_maze_move, show_maze_win, handle_maze_keyboard, open/close helpers |
+| `src/config.py` | +8 lines — 7 MAZE_* constants, Maze added to MODE_NAMES |
+| `src/ui_helpers.py` | +2 lines — `grid_height` param added to `get_adjacent_positions` |
+
+### Key design points
+
+- **MazeGame** receives the existing `Trie` and `full_dict` from `WordiculumGame` — no double word-list loading.
+- **Move generation**: lazy-cached DFS from current tile with trie prefix pruning and `MAZE_MAX_WORD_LENGTH=8` depth cap. Results stored in `_move_cache`.
+- **Two-phase startup**: Phase 1 BFS checks reachability (regenerates grid if exit unreachable). Phase 2 BFS finds optimal solution in background thread; "Best: —" fills in once complete.
+- **Invalid word**: costs 1 turn but player does not move.
+- **Win**: detected when player lands on exit tile; medal awarded based on turns over optimal.
+- **Retreat move**: player can move backwards along a valid word path.
+- **Dead-end detection**: warns player if no valid moves exist from current tile.
+- **Solution step-through**: win dialog offers "Show Solution" — steps through the BFS-optimal path one word at a time (start=blue, path=amber, end=green).
+- **Restart**: resets to start tile on same grid. Shuffle generates a new map.
+- **Entry point**: `radiogroup_changed` → `open_maze_pagelet`. `on_controller_key` guarded by `maze_pagelet.visible`.
+- **`game.settings.playstyle`** is NOT modified by maze mode — classic game state is fully preserved.
+
+### Plan document
+`docs/superpowers/plans/2026-04-03-maze-mode.md` — all tasks complete.
