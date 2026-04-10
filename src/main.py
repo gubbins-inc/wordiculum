@@ -143,7 +143,7 @@ def calc_layout(page_width: int, page_height: int) -> dict:
     # controls + input + stats + spacing).  Tune if layout shifts at runtime.
     tile_from_h = (page_height - 420) / 4
     tile_from_w = (left_panel_w - 80) / 4
-    tile_px     = max(75, min(int(min(tile_from_h, tile_from_w)), 140))
+    tile_px     = max(60, min(int(min(tile_from_h, tile_from_w)), 140))
 
     grid_w  = 4 * tile_px + 3 * 5      # 4 tiles + 3 gaps of 5px
     cont_w  = grid_w + 76              # grid + progress bar column
@@ -638,6 +638,7 @@ async def main(page: ft.Page):
 
         # --- Main content panel ---
         main_content.width   = left_panel_w
+        main_content.height  = h  # fixes expand=True on word_list
         main_content.padding = ft.Padding.only(left=40)
 
         # --- Found words containers (left column) ---
@@ -647,9 +648,10 @@ async def main(page: ft.Page):
         if isinstance(found_words_container.content, ft.Column):
             found_words_container.content.width = cont_w
         word_list.width  = cont_w
-        word_list.height = full_grid_h / 2
+        word_list.height = None   # let expand=True fill remaining space
         if isinstance(word_list.content, ft.Column):
-            word_list.content.width = cont_w
+            word_list.content.width  = cont_w
+            word_list.content.height = None  # clear initial 200px fixed height
 
         # --- Right panel ---
         viewport_h = page.height or FALLBACK_HEIGHT
