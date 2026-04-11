@@ -522,9 +522,10 @@ async def main(page: ft.Page):
             last = game.gridstates.selected_positions[-1]
             valid_next = [(pos, d) for pos, d in get_adjacent_positions(last[0], last[1])]
 
-        right_stuff.visible           = not scores_pagelet.visible
-        word_list.visible             = False
-        found_words_container.visible = False
+        right_stuff.visible           = not scores_pagelet.visible and not maze_pagelet.visible
+        if not maze_pagelet.visible:
+            word_list.visible             = False
+            found_words_container.visible = False
 
         page.update()
 
@@ -5443,7 +5444,7 @@ async def main(page: ft.Page):
         """
         page_w = game.gridstates.true_page_width or FALLBACK_WIDTH
         page_h = game.gridstates.true_page_height or FALLBACK_HEIGHT
-        available_w = page_w - 40 - (MAZE_GRID_WIDTH - 1) * 4  # 40=padding, gaps between cols
+        available_w = page_w - 26 - 40 - (MAZE_GRID_WIDTH - 1) * 4  # 26=page padding, 40=pagelet padding, gaps
         tile_w = max(40, int(available_w / MAZE_GRID_WIDTH))
         chrome_h = 230  # header ~60 + turn counter ~50 + input row ~70 + margins ~50
         available_h = max(300, page_h - chrome_h)
