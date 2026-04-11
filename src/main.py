@@ -460,8 +460,8 @@ async def main(page: ft.Page):
     # Apply theme  from settings
     page.theme_mode = ft.ThemeMode.DARK if settings["theme"] == "dark" else ft.ThemeMode.LIGHT
 
-    # Force fullscreen and declare preferred window size to the compositor.
-    page.window.full_screen = True
+    # Apply fullscreen setting (defaults to True for normal play).
+    page.window.full_screen = bool(settings.get("fullscreen", True))
     page.window.width = FALLBACK_WIDTH
     page.window.height = FALLBACK_HEIGHT
     page.update()
@@ -2403,6 +2403,18 @@ async def main(page: ft.Page):
         "sound_on", "Sound On", dynamic_label=True, custom_change_handler=sound_change_handler
     )
 
+    # Create fullscreen toggle switch
+    def fullscreen_change_handler(e):
+        settings["fullscreen"] = bool(fullscreen_switch.value)
+        debounced_save_settings(settings)
+        fullscreen_label.value = "Fullscreen On" if settings["fullscreen"] else "Fullscreen Off"
+        page.window.full_screen = settings["fullscreen"]
+        page.update()
+
+    fullscreen_switch_container, fullscreen_switch, fullscreen_label = create_settings_switch(
+        "fullscreen", "Fullscreen On", dynamic_label=True, custom_change_handler=fullscreen_change_handler
+    )
+
     # Create auto-focus switch container and components
     focus_switch_container, focus_switch, focus_label = create_settings_switch(
         "auto_focus", "Auto-focus input"
@@ -3818,6 +3830,19 @@ async def main(page: ft.Page):
     sidebar_close_container = ft.Container(
         content=sidebar_close_btn,
         margin=2,
+        padding=ft.Padding.only(left=5, right=5),
+        alignment=ft.Alignment(0, 0),
+    )
+
+    exit_game_btn = ft.FilledButton(
+        "Exit Game",
+        icon=ft.Icons.EXIT_TO_APP,
+        on_click=lambda e: page.window.close(),
+        style=ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT),
+    )
+    exit_game_container = ft.Container(
+        content=exit_game_btn,
+        margin=2,
         padding=ft.Padding.only(left=5, right=5, bottom=75),
         alignment=ft.Alignment(0, 0),
     )
@@ -3846,8 +3871,10 @@ async def main(page: ft.Page):
     altpath_switch_container   = _sb_wrap(altpath_switch_container)
     score_bubble_switch_container = _sb_wrap(score_bubble_switch_container)
     sound_switch_container        = _sb_wrap(sound_switch_container)
+    fullscreen_switch_container   = _sb_wrap(fullscreen_switch_container)
     focus_switch_container     = _sb_wrap(focus_switch_container)
     game_modes_container       = _sb_wrap(game_modes_container)
+    exit_game_container        = _sb_wrap(exit_game_container)
 
     # Rebuild bottom_section content so it uses the wrapped containers
     bottom_section.content = ft.Column(
@@ -3879,13 +3906,15 @@ async def main(page: ft.Page):
     dicenums_switch_container.key = "sb_9"
     altpath_switch_container.key  = "sb_10"
     score_bubble_switch_container.key = "sb_11"
-    sound_switch_container.key    = "sb_12"
-    credits_container.key         = "sb_13"
-    focus_switch_container.key    = "sb_14"
-    game_modes_container.key      = "sb_15"
-    sidebar_backup_container.key  = "sb_16"
-    sidebar_restore_container.key = "sb_17"
-    sidebar_close_container.key   = "sb_18"
+    sound_switch_container.key      = "sb_12"
+    credits_container.key           = "sb_13"
+    focus_switch_container.key      = "sb_14"
+    game_modes_container.key        = "sb_15"
+    sidebar_backup_container.key    = "sb_16"
+    sidebar_restore_container.key   = "sb_17"
+    sidebar_close_container.key     = "sb_18"
+    fullscreen_switch_container.key = "sb_19"
+    exit_game_container.key         = "sb_20"
 
     SIDEBAR_ITEMS = [
         {"key": "sb_0",  "container": switch_container,          "type": "toggle",
@@ -3928,6 +3957,10 @@ async def main(page: ft.Page):
          "action": lambda: page.run_task(restore_game_state)},
         {"key": "sb_18", "container": sidebar_close_container,   "type": "button",
          "action": lambda: toggle_sidebar()},
+        {"key": "sb_19", "container": fullscreen_switch_container, "type": "toggle",
+         "switch": fullscreen_switch,   "handler": lambda: fullscreen_switch.on_change},
+        {"key": "sb_20", "container": exit_game_container,        "type": "button",
+         "action": lambda: page.window.close()},
     ]
 
     # Main sidebar container to hold all options and controls
@@ -3950,6 +3983,7 @@ async def main(page: ft.Page):
             altpath_switch_container,  # Toggle for alternate word paths
             score_bubble_switch_container,  # Toggle for score bubble display
             sound_switch_container,  # Toggle for audio on/off
+            fullscreen_switch_container,  # Toggle fullscreen
             ft.Divider(),
             credits_container,  # Game credits display
             ft.Divider(),
@@ -3962,6 +3996,7 @@ async def main(page: ft.Page):
             sidebar_backup_container,   # Backup functionality
             sidebar_restore_container,  # Restore functionality
             sidebar_close_container,    # Close sidebar
+            exit_game_container,        # Exit the application
         ],
         width=sidebarwidthval,  # Width based on screen size
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
