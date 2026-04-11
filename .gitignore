@@ -23,6 +23,11 @@ desktop.ini
 # Storage (local game saves, settings)
 storage/
 
+# Runtime state — changes every session, not useful to track
+src/assets/settings.json
+src/assets/game_state.json
+src/assets/share_state.json
+
 # IDE
 .vscode/
 .idea/
