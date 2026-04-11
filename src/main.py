@@ -698,6 +698,10 @@ async def main(page: ft.Page):
         scores_tabs.height    = int(h * 0.9)
         playerdetails.width   = int(w * 0.96)
 
+        # --- Maze pagelet ---
+        maze_pagelet.width  = w
+        maze_pagelet.height = h
+
         # --- Stars ---
         starsize, star_spacing = calculate_star_metrics(imgtitle.width)
         if isinstance(logostack.controls[1], ft.Row):
@@ -1921,8 +1925,6 @@ async def main(page: ft.Page):
         padding=20,
         visible=False,
         expand=True,
-        height=FALLBACK_HEIGHT,
-        width=FALLBACK_WIDTH,
     )
     # ── End maze pagelet ───────────────────────────────────────────────────────
 
@@ -5402,12 +5404,14 @@ async def main(page: ft.Page):
     def _maze_tile_dims() -> tuple[int, int]:
         """
         Calculate maze tile width and height from current page dimensions.
-        tile_w = page_width / 12 columns
-        tile_h = (available_height / 6 rows) * 2/3  — keeps all 6 rows on screen at 1080p
+        Subtracts pagelet padding (20px each side) and row gap (11 × 4px) before dividing.
         """
-        tile_w = max(60, int(game.gridstates.true_page_width / MAZE_GRID_WIDTH))
+        page_w = game.gridstates.true_page_width or FALLBACK_WIDTH
+        page_h = game.gridstates.true_page_height or FALLBACK_HEIGHT
+        available_w = page_w - 40 - (MAZE_GRID_WIDTH - 1) * 4  # 40=padding, gaps between cols
+        tile_w = max(40, int(available_w / MAZE_GRID_WIDTH))
         chrome_h = 230  # header ~60 + turn counter ~50 + input row ~70 + margins ~50
-        available_h = max(300, game.gridstates.true_page_height - chrome_h)
+        available_h = max(300, page_h - chrome_h)
         tile_h = max(40, int(available_h / MAZE_GRID_HEIGHT * 2 / 3))
         return tile_w, tile_h
 
