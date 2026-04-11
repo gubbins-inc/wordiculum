@@ -1,0 +1,24 @@
+# Android signing key — NEVER commit this
+*.jks
+*.keystore
+
+# Build output
+build/
+dist/
+__pycache__/
+*.pyc
+
+# Flet/Flutter build artifacts
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Runtime state
+src/assets/settings.json
+src/assets/game_state.json
+src/assets/share_state.json
+
+# Local
+storage/
+*.lnk
+Output
