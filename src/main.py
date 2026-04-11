@@ -3838,7 +3838,7 @@ async def main(page: ft.Page):
     exit_game_btn = ft.FilledButton(
         "Exit Game",
         icon=ft.Icons.EXIT_TO_APP,
-        on_click=lambda e: page.window.close(),
+        on_click=lambda e: page.run_task(page.window.close),
         style=ft.ButtonStyle(overlay_color=ft.Colors.TRANSPARENT),
     )
     exit_game_container = ft.Container(
@@ -3961,7 +3961,7 @@ async def main(page: ft.Page):
         {"key": "sb_19", "container": fullscreen_switch_container, "type": "toggle",
          "switch": fullscreen_switch,   "handler": lambda: fullscreen_switch.on_change},
         {"key": "sb_20", "container": exit_game_container,        "type": "button",
-         "action": lambda: page.window.close()},
+         "action": lambda: page.run_task(page.window.close)},
     ]
 
     # Main sidebar container to hold all options and controls
@@ -5417,7 +5417,7 @@ async def main(page: ft.Page):
                 bgcolor = ft.Colors.BLUE_GREY_100
                 text_color = ft.Colors.BLACK
 
-        border = ft.border.all(3, ft.Colors.WHITE) if is_cursor else None
+        border = ft.Border.all(3, ft.Colors.WHITE) if is_cursor else None
         display_letter = letter.replace("*", "Qu").upper()
 
         return ft.Container(
