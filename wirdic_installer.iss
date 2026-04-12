@@ -9,7 +9,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppCopyright="Built by Gordon Smith, no copyright ownership asserted"
-AppVerName="Wordiculum v0.3.6 - Experiment with Words"
+AppVerName="Wordiculum v0.4.0 - Experiment with Words"
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 OutputDir=Output
@@ -29,30 +29,9 @@ VersionInfoCopyright="Built by Gordon Smith"
 
 
 [Files]
-; Main executable
-Source: "build\windows\wordiculum.exe"; DestDir: "{app}"; Flags: ignoreversion
-
-; DLLs
-Source: "build\windows\flutter_windows.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\python3.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\python312.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\screen_retriever_windows_plugin.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\serious_python_windows_plugin.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\url_launcher_windows_plugin.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\window_manager_plugin.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\window_to_front_plugin.dll"; DestDir: "{app}"; Flags: ignoreversion
-
-; Data folder
-Source: "build\windows\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-; DLLs folder
-Source: "build\windows\DLLs\*"; DestDir: "{app}\DLLs"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-; Lib folder
-Source: "build\windows\Lib\*"; DestDir: "{app}\Lib"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Package the full Windows build output so plugin DLL additions do not
+; require manual updates to this script.
+Source: "build\windows\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; Custom assets
 Source: "build\assets_for_compile\installericon2.ico"; DestDir: "{app}"; Flags: ignoreversion
