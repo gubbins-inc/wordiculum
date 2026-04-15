@@ -5,7 +5,7 @@ description = "Experiment with Words"
 readme = "README.md"
 requires-python = ">=3.8"
 dependencies = [
-    "flet==0.27.6"
+    "flet==0.83.0"
 ]
 
 [tool.flet]
