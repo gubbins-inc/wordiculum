@@ -5,7 +5,7 @@ export const MEDAL_POINTS = { pink: 1, purple: 2, gold: 3 };
 
 export const PINK_MEDAL   = [75, 125];
 export const PURPLE_MEDAL = [126, 200];
-export const GOLD_MEDAL   = [201, 99999];
+export const GOLD_MEDAL   = [201, Infinity];
 
 const RANK_TITLES = {
   5:  'Neophyte',
@@ -226,7 +226,7 @@ export function calculateTitles(medals, nickname = null) {
   const addThe = prestigeTitle ? 'The ' : '';
 
   return {
-    fullTitle:   `${addThe}${prestigeTitle || ''} ${peerage || ''} ${name}, ${rankTitle} ${roleTitle}`.trim(),
+    fullTitle:   [addThe + (prestigeTitle || ''), peerage || '', name].filter(Boolean).join(' ') + `, ${rankTitle} ${roleTitle}`,
     rank:        rankTitle,
     prestige:    prestigeTitle,
     peerage,
