@@ -1,8 +1,8 @@
 // web/js/app.js
 import { loadWordlist }                                    from './wordlist.js';
 import { generateGrid, findAllWords, createGameState,
-         resetGameState, submitWord, getAdjacentPositions,
-         displayWord }                                     from './game.js';
+         resetGameState, submitWord, wordScore,
+         getAdjacentPositions, displayWord }               from './game.js';
 import { medalColour, calculateTitles, PINK_MEDAL }        from './scoring.js';
 import { getSettings, saveSetting, recordScoreSync,
          getHighScore, getMedals, clearAllData }           from './storage.js';
