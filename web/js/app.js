@@ -11,6 +11,7 @@ import {
   updateScoreDisplay, updateCurrentWordDisplay,
   showMessage, renderFoundWords, showDefinition,
   openModal, closeModal, attachGridInput,
+  updateBigWordTracker, wordToCircles, showHint,
 } from './ui.js';
 
 // ─── Stubs (replaced when definitions.js / leaderboard.js land) ──────────────
@@ -63,14 +64,29 @@ const foundWordsListEl = document.getElementById('found-words-list');
 const definitionEl     = document.getElementById('definition-display');
 const modalOverlay     = document.getElementById('modal-overlay');
 const modalContent     = document.getElementById('modal-content');
-const btnNewGame       = document.getElementById('btn-new-game');
-const btnUndo          = document.getElementById('btn-undo');
-const btnSubmit        = document.getElementById('btn-submit');
-const btnClear         = document.getElementById('btn-clear');
-const btnLeaderboard   = document.getElementById('btn-leaderboard');
-const btnSettings      = document.getElementById('btn-settings');
+const btnNewGame        = document.getElementById('btn-new-game');
+const btnUndo           = document.getElementById('btn-undo');
+const btnSubmit         = document.getElementById('btn-submit');
+const btnClear          = document.getElementById('btn-clear');
+const btnHint           = document.getElementById('btn-hint');
+const btnLeaderboard    = document.getElementById('btn-leaderboard');
+const btnSettings       = document.getElementById('btn-settings');
+const bigWordTracker    = document.getElementById('big-word-tracker');
+const trackerFillEl     = document.getElementById('tracker-bar-fill');
+const trackerMarkersEl  = document.getElementById('tracker-markers');
+const trackerCrownEl    = document.getElementById('tracker-crown');
 
 // ─── App state ────────────────────────────────────────────────────────────────
+
+// ─── Hints + big word tracker ─────────────────────────────────────────────────
+const HINT_THRESHOLD    = 88;  // % of max score to unlock hints
+const FIRST_LETTER_REVEAL = 5; // reveal first letter when ≤ this many words unfound
+
+let bigWordThreshold = 5;      // words longer than this count as "big"
+let bigWords         = [];     // subset of allWords that are "big"
+let maxScore         = 0;      // sum of wordScore for all words in grid
+let hintIndex        = 0;      // which unfound word to hint next
+let hintDefLevel     = 0;      // cycles through definitions 0-4
 
 let wordSet, trie;
 let tiles = [];
@@ -98,6 +114,25 @@ async function startNewGame() {
     handleSubmit,
     handleUndo,
   );
+
+  // Big word tracker setup
+  const maxLen = gameState.allWords.length
+    ? Math.max(...gameState.allWords.map(w => w.word.length))
+    : 0;
+  bigWordThreshold = maxLen > 5 ? 5 : Math.max(maxLen - 1, 2);
+  bigWords = gameState.allWords.filter(w => w.word.length > bigWordThreshold);
+  maxScore = gameState.allWords.reduce((sum, w) => sum + wordScore(w.word), 0);
+  hintIndex    = 0;
+  hintDefLevel = 0;
+
+  if (bigWords.length > 0) {
+    bigWordTracker.removeAttribute('hidden');
+    updateBigWordTracker(trackerFillEl, trackerMarkersEl, trackerCrownEl, 0, bigWords.length);
+  } else {
+    bigWordTracker.setAttribute('hidden', '');
+  }
+
+  btnHint.disabled = true;
 
   updateScoreDisplay(scoreEl, wordCountEl, 0, 0, gameState.allWords.length);
   foundWordsListEl.innerHTML = '';
@@ -152,6 +187,24 @@ async function handleSubmit() {
       fetchDefinitions(result.word).then(defs => {
         showDefinition(definitionEl, result.word, defs);
       });
+
+      // Update big word tracker
+      if (bigWords.length > 0) {
+        const bigFound = [...gameState.foundWords.keys()]
+          .filter(w => w.length > bigWordThreshold).length;
+        updateBigWordTracker(trackerFillEl, trackerMarkersEl, trackerCrownEl,
+          bigFound, bigWords.length);
+      }
+
+      // Unlock hints at HINT_THRESHOLD % of max score, or when few words remain
+      if (btnHint.disabled) {
+        const scorePct = maxScore > 0 ? (gameState.totalScore / maxScore) * 100 : 0;
+        const unfoundCount = gameState.allWords.length - gameState.foundWords.size;
+        if (scorePct >= HINT_THRESHOLD || unfoundCount <= 5) {
+          btnHint.disabled = false;
+          showMessage(messageEl, '💡 Hints unlocked!', 2500);
+        }
+      }
 
       // Periodic leaderboard sync every 10 words
       if (settings.leaderboardOptIn && settings.uuid &&
@@ -223,6 +276,52 @@ async function endGame() {
 async function onWordClick(word) {
   const defs = await fetchDefinitions(word);
   showDefinition(definitionEl, word, defs);
+}
+
+async function handleHint() {
+  // Build sorted list of unfound words (shortest first — fairer hints)
+  const unfound = gameState.allWords
+    .filter(w => !gameState.foundWords.has(w.word))
+    .sort((a, b) => a.word.length - b.word.length);
+
+  if (!unfound.length) {
+    showMessage(messageEl, 'All words found!', 2000);
+    return;
+  }
+
+  const target = unfound[hintIndex % unfound.length];
+  const rawWord = target.word;
+  const lookupWord = rawWord.replace(/\*/g, 'qu');
+
+  // Circle notation
+  let circles = wordToCircles(lookupWord);
+
+  // First letter reveal when few words remain
+  const firstLetterNote = unfound.length <= FIRST_LETTER_REVEAL
+    ? `First letter: ${lookupWord[0].toUpperCase()}`
+    : null;
+  if (firstLetterNote) {
+    // Replace first circle symbol with the actual letter
+    circles = lookupWord[0].toUpperCase() + circles.slice(1);
+  }
+
+  // Fetch definition and obfuscate the word in the text
+  const defs = await fetchDefinitions(rawWord);
+  let definition = defs[hintDefLevel % Math.max(defs.length, 1)] || '';
+  if (definition) {
+    // Replace the word in the definition text with circles (case-insensitive)
+    const circleStr = circles.replace(/ /g, '');
+    definition = definition.replace(
+      new RegExp(lookupWord.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&'), 'gi'),
+      circleStr
+    );
+  }
+
+  showHint(definitionEl, circles, definition, lookupWord.length, firstLetterNote);
+
+  // Advance to next word; cycle definition levels for same word on next pass
+  hintIndex    = (hintIndex + 1) % unfound.length;
+  hintDefLevel = hintDefLevel < 4 ? hintDefLevel + 1 : 0;
 }
 
 // ─── Settings modal ───────────────────────────────────────────────────────────
@@ -390,6 +489,7 @@ btnClear.addEventListener('click', () => {
   if (detachInput) detachInput.reset();
 });
 btnSubmit.addEventListener('click', () => handleSubmit());
+btnHint.addEventListener('click', () => handleHint());
 btnSettings.addEventListener('click', () => showSettingsModal());
 btnLeaderboard.addEventListener('click', () => showLeaderboardModal());
 

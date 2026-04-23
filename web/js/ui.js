@@ -181,6 +181,68 @@ export function closeModal(overlayEl) {
   overlayEl.classList.add('hidden');
 }
 
+// ─── Big word tracker ─────────────────────────────────────────────────────────
+
+/**
+ * Update the big-word progress bar.
+ *
+ * @param {HTMLElement} fillEl        - #tracker-bar-fill
+ * @param {HTMLElement} markersEl     - #tracker-markers
+ * @param {HTMLElement} crownEl       - #tracker-crown
+ * @param {number}      bigFound      - big words found this game
+ * @param {number}      bigTotal      - total big words in this grid
+ */
+export function updateBigWordTracker(fillEl, markersEl, crownEl, bigFound, bigTotal) {
+  const pct = bigTotal > 0 ? (bigFound / bigTotal) * 100 : 0;
+  fillEl.style.height = `${pct}%`;
+
+  crownEl.classList.toggle('visible', bigTotal > 0 && bigFound >= bigTotal);
+
+  markersEl.innerHTML = '';
+  for (let i = 1; i < bigTotal; i++) {
+    const marker = document.createElement('div');
+    marker.className = 'tracker-marker';
+    marker.style.bottom = `${(i / bigTotal) * 100}%`;
+    markersEl.appendChild(marker);
+  }
+}
+
+// ─── Hint display ─────────────────────────────────────────────────────────────
+
+const VOWELS = new Set(['a', 'e', 'i', 'o', 'u']);
+
+/** Convert a word to ○/● circle notation (vowels = ○, consonants = ●). */
+export function wordToCircles(word) {
+  return [...word].map(c => VOWELS.has(c) ? '○' : '●').join(' ');
+}
+
+/**
+ * Show a hint in the definition panel.
+ *
+ * @param {HTMLElement} el            - #definition-display
+ * @param {string}      circles       - circle notation string (may have first letter revealed)
+ * @param {string}      definition    - definition string or ''
+ * @param {number}      wordLength    - effective letter count
+ * @param {string|null} firstLetterNote - e.g. 'First letter: C', or null
+ */
+export function showHint(el, circles, definition, wordLength, firstLetterNote) {
+  const safedef = definition
+    ? definition.replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    : '';
+  const defHtml = safedef
+    ? `<div class="def-line">${safedef}</div>`
+    : `<div class="def-line" style="color:#555">No definition available.</div>`;
+  const noteHtml = firstLetterNote
+    ? `<div class="hint-note">${firstLetterNote}</div>`
+    : '';
+  el.innerHTML = `
+    <div class="hint-circles">${circles}</div>
+    ${defHtml}
+    <div class="hint-length">${wordLength} letter${wordLength === 1 ? '' : 's'}</div>
+    ${noteHtml}
+  `;
+}
+
 // ─── Pointer input ────────────────────────────────────────────────────────────
 
 /**

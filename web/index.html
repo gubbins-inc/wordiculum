@@ -28,13 +28,24 @@
           <span id="score-display">Score: 0</span>
           <span id="word-count-display">0 / 0 words</span>
         </div>
-        <div id="grid" role="grid" aria-label="Letter grid"></div>
+        <div id="grid-area">
+          <div id="grid" role="grid" aria-label="Letter grid"></div>
+          <div id="big-word-tracker" aria-label="Big words progress" hidden>
+            <div id="tracker-crown" aria-hidden="true">👑</div>
+            <div id="tracker-bar-outer">
+              <div id="tracker-bar-fill"></div>
+              <div id="tracker-markers"></div>
+            </div>
+            <div id="tracker-label" aria-hidden="true">BIG<br>WORDS</div>
+          </div>
+        </div>
         <div id="current-word-display"></div>
         <div id="message-display"></div>
         <div id="action-bar">
           <button id="btn-undo" title="Undo last tile">⌫ Undo</button>
           <button id="btn-submit" title="Submit word">Submit ↵</button>
           <button id="btn-clear" title="Clear selection">✕ Clear</button>
+          <button id="btn-hint" title="Hint — unlocks at 88% score" disabled>💡 Hint</button>
         </div>
       </section>
 
