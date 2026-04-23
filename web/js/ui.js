@@ -250,7 +250,6 @@ export function attachGridInput(gridEl, tiles, onSelectionChange, onSubmit, onUn
     isDragging = true;
     activePointerId = e.pointerId;
     gridEl.setPointerCapture(e.pointerId);
-    currentSelection = [];
     tryAddTile(pos.r, pos.c);
   }
 
@@ -266,12 +265,9 @@ export function attachGridInput(gridEl, tiles, onSelectionChange, onSubmit, onUn
   function onPointerUp(e) {
     if (!isDragging || e.pointerId !== activePointerId) return;
     isDragging = false;
+    activePointerId = null;
     gridEl.releasePointerCapture(e.pointerId);
-    if (currentSelection.length > 0) {
-      onSubmit();
-    }
-    currentSelection = [];
-    onSelectionChange([]);
+    // Selection persists — submit via button or Enter key
   }
 
   gridEl.addEventListener('pointerdown',   onPointerDown,  { passive: false });
@@ -279,10 +275,17 @@ export function attachGridInput(gridEl, tiles, onSelectionChange, onSubmit, onUn
   gridEl.addEventListener('pointerup',     onPointerUp,    { passive: false });
   gridEl.addEventListener('pointercancel', onPointerUp,    { passive: false });
 
-  return function detach() {
+  function detach() {
     gridEl.removeEventListener('pointerdown',   onPointerDown);
     gridEl.removeEventListener('pointermove',   onPointerMove);
     gridEl.removeEventListener('pointerup',     onPointerUp);
     gridEl.removeEventListener('pointercancel', onPointerUp);
-  };
+  }
+
+  function reset(newSelection = []) {
+    currentSelection = [...newSelection];
+    onSelectionChange([...currentSelection]);
+  }
+
+  return { detach, reset };
 }

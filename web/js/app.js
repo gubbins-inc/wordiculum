@@ -90,7 +90,7 @@ async function startNewGame() {
   gameState.allWords = findAllWords(grid, trie);
   gameState.state    = 'playing';
 
-  if (detachInput) detachInput();
+  if (detachInput) detachInput.detach();
   tiles = renderGrid(gridEl, grid);
   detachInput = attachGridInput(
     gridEl, tiles,
@@ -133,7 +133,7 @@ async function handleSubmit() {
   if (!positions.length) return;
 
   const result = submitWord(gameState);
-  gameState.selectedPositions = [];
+  if (detachInput) detachInput.reset();
 
   switch (result.result) {
     case 'found': {
@@ -383,13 +383,11 @@ async function showLeaderboardModal() {
 btnNewGame.addEventListener('click', () => startNewGame());
 btnUndo.addEventListener('click', () => {
   if (gameState.selectedPositions.length) {
-    gameState.selectedPositions.pop();
-    handleSelectionChange([...gameState.selectedPositions]);
+    if (detachInput) detachInput.reset(gameState.selectedPositions.slice(0, -1));
   }
 });
 btnClear.addEventListener('click', () => {
-  gameState.selectedPositions = [];
-  handleSelectionChange([]);
+  if (detachInput) detachInput.reset();
 });
 btnSubmit.addEventListener('click', () => handleSubmit());
 btnSettings.addEventListener('click', () => showSettingsModal());
