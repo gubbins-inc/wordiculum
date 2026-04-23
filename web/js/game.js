@@ -1,5 +1,4 @@
 // web/js/game.js
-import { buildTrie } from './trie.js';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -192,13 +191,18 @@ export function submitWord(state) {
   const qWord = rawWord.replace(/\*/g, 'q');
   const candidates = [rawWord, qWord];
 
+  // Check all candidates for already_found first — prevents double-scoring Qu-words
   for (const candidate of candidates) {
     if (state.foundWords.has(candidate)) {
       return { result: 'already_found', word: candidate, score: 0 };
     }
+  }
+
+  // Then check allWords
+  for (const candidate of candidates) {
     const match = state.allWords.find(w => w.word === candidate);
     if (match) {
-      const score = wordScore(candidate);
+      const score = wordScore(rawWord); // always score rawWord so * bonus applies
       state.totalScore += score;
       state.foundWords.set(candidate, match);
       return { result: 'found', word: candidate, score };
