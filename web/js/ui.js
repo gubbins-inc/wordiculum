@@ -243,6 +243,35 @@ export function showHint(el, circles, definition, wordLength, firstLetterNote) {
   `;
 }
 
+// ─── Dead letter visualisation ───────────────────────────────────────────────
+
+/**
+ * Update each tile's border-radius to reflect how many remaining unfound
+ * words still use that position.
+ *
+ * Mapping  (data-uses attribute drives CSS):
+ *   4+  → no attribute set  → normal square tile
+ *   3   → one corner rounded
+ *   2   → two corners rounded
+ *   1   → three corners rounded
+ *   0   → full circle, greyed out
+ *
+ * @param {HTMLElement[][]} tiles
+ * @param {Object} positionCounts  - 'r,c' → remaining count (integer ≥ 0)
+ */
+export function updateTileDeadness(tiles, positionCounts) {
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      const count = positionCounts[`${r},${c}`] ?? 0;
+      if (count >= 4) {
+        tiles[r][c].removeAttribute('data-uses');
+      } else {
+        tiles[r][c].dataset.uses = count;
+      }
+    }
+  }
+}
+
 // ─── Pointer input ────────────────────────────────────────────────────────────
 
 /**

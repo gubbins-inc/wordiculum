@@ -161,6 +161,7 @@ export function createGameState() {
     selectedPositions: [],        // [r,c][] current tile chain
     totalScore: 0,
     wordLengthMin: 2,
+    positionCounts: {},           // 'r,c' → remaining words that use this position
     state: 'idle',                // 'idle' | 'playing' | 'ended'
   };
 }
@@ -170,6 +171,7 @@ export function resetGameState(state) {
   state.foundWords = new Map();
   state.selectedPositions = [];
   state.totalScore = 0;
+  state.positionCounts = {};
   state.state = 'idle';
 }
 

@@ -2,7 +2,7 @@
 // Cache-first for all game assets; network-first for external APIs.
 // Bump CACHE_VERSION when deploying a new wordlist or JS update.
 
-const CACHE_VERSION = 'wordiculum-v2';
+const CACHE_VERSION = 'wordiculum-v3';
 
 const PRECACHE = [
   './',

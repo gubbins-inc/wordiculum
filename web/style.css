@@ -94,6 +94,15 @@ body {
   box-shadow: 0 0 18px var(--accent-glow);
 }
 
+#btn-end-game {
+  border-color: #c0392b !important;
+  color: #e74c3c !important;
+}
+#btn-end-game:hover {
+  background: rgba(192, 57, 43, 0.15) !important;
+  border-color: #e74c3c !important;
+}
+
 /* === Main layout === */
 #main {
   display: flex;
@@ -151,8 +160,21 @@ body {
   cursor: pointer;
   border: 2px solid var(--tile-border);
   color: var(--text);
-  transition: background 0.12s, border-color 0.15s, transform 0.08s, box-shadow 0.15s;
+  transition: background 0.12s, border-color 0.15s, transform 0.08s,
+              box-shadow 0.15s, border-radius 0.6s ease, color 0.4s, opacity 0.4s;
   touch-action: none;
+}
+
+/* Dead letter progression — corners round off as remaining uses decrease */
+.tile[data-uses="3"] { border-radius: var(--radius) 50% var(--radius) var(--radius); }
+.tile[data-uses="2"] { border-radius: var(--radius) 50% 50% var(--radius); }
+.tile[data-uses="1"] { border-radius: 50% 50% 50% var(--radius); }
+.tile[data-uses="0"] {
+  border-radius: 50%;
+  background: #3a3a3a;
+  border-color: #4a4a4a;
+  color: #555;
+  cursor: default;
 }
 .tile:hover {
   border-color: var(--accent);
@@ -443,6 +465,40 @@ body {
   transition: color 0.2s;
 }
 .modal-close:hover { color: var(--accent); }
+
+/* === End-game word reveal === */
+.endgame-section-title {
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  margin: 14px 0 6px;
+}
+.endgame-word-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.endgame-word {
+  font-family: var(--font-main);
+  font-size: 0.8rem;
+  padding: 3px 7px;
+  border-radius: var(--radius);
+  border: 1px solid #3a3a3a;
+}
+.endgame-word.found {
+  background: rgba(27, 138, 31, 0.18);
+  border-color: rgba(27, 138, 31, 0.45);
+  color: #4caf50;
+}
+.endgame-word.missed {
+  background: rgba(192, 57, 43, 0.12);
+  border-color: rgba(192, 57, 43, 0.35);
+  color: #e57373;
+}
 
 /* === Settings / Leaderboard === */
 .setting-row {

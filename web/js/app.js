@@ -12,6 +12,7 @@ import {
   showMessage, renderFoundWords, showDefinition,
   openModal, closeModal, attachGridInput,
   updateBigWordTracker, wordToCircles, showHint,
+  updateTileDeadness,
 } from './ui.js';
 
 // ─── Stubs (replaced when definitions.js / leaderboard.js land) ──────────────
@@ -65,6 +66,7 @@ const definitionEl     = document.getElementById('definition-display');
 const modalOverlay     = document.getElementById('modal-overlay');
 const modalContent     = document.getElementById('modal-content');
 const btnNewGame        = document.getElementById('btn-new-game');
+const btnEndGame        = document.getElementById('btn-end-game');
 const btnUndo           = document.getElementById('btn-undo');
 const btnSubmit         = document.getElementById('btn-submit');
 const btnClear          = document.getElementById('btn-clear');
@@ -103,8 +105,15 @@ async function startNewGame() {
   const { grid, diceGrid } = generateGrid();
   gameState.grid     = grid;
   gameState.diceGrid = diceGrid;
-  gameState.allWords = findAllWords(grid, trie);
-  gameState.state    = 'playing';
+
+  // Fix 1: filter by min word length (effective length counts * as 2)
+  const minLen = gameState.wordLengthMin;
+  gameState.allWords = findAllWords(grid, trie).filter(w => {
+    const effectiveLen = w.word.length + [...w.word].filter(c => c === '*').length;
+    return effectiveLen >= minLen;
+  });
+
+  gameState.state = 'playing';
 
   if (detachInput) detachInput.detach();
   tiles = renderGrid(gridEl, grid);
@@ -114,6 +123,17 @@ async function startNewGame() {
     handleSubmit,
     handleUndo,
   );
+
+  // Fix 3: build initial position counts for dead-letter tracking
+  const counts = {};
+  for (let r = 0; r < 4; r++)
+    for (let c = 0; c < 4; c++)
+      counts[`${r},${c}`] = 0;
+  for (const wordObj of gameState.allWords)
+    for (const [r, c] of wordObj.path)
+      counts[`${r},${c}`]++;
+  gameState.positionCounts = counts;
+  updateTileDeadness(tiles, gameState.positionCounts);
 
   // Big word tracker setup
   const maxLen = gameState.allWords.length
@@ -133,6 +153,7 @@ async function startNewGame() {
   }
 
   btnHint.disabled = true;
+  btnEndGame.removeAttribute('hidden');
 
   updateScoreDisplay(scoreEl, wordCountEl, 0, 0, gameState.allWords.length);
   foundWordsListEl.innerHTML = '';
@@ -174,6 +195,17 @@ async function handleSubmit() {
     case 'found': {
       flashTiles(tiles, positions, 'correct');
       updateTileStates(tiles, [], new Set());
+
+      // Fix 3: decrement position counts for the found word's path
+      const foundEntry = gameState.foundWords.get(result.word);
+      if (foundEntry) {
+        for (const [r, c] of foundEntry.path) {
+          const key = `${r},${c}`;
+          gameState.positionCounts[key] = Math.max(0, (gameState.positionCounts[key] || 0) - 1);
+        }
+        updateTileDeadness(tiles, gameState.positionCounts);
+      }
+
       updateScoreDisplay(
         scoreEl, wordCountEl,
         gameState.totalScore,
@@ -238,6 +270,8 @@ async function handleSubmit() {
 
 async function endGame() {
   gameState.state = 'ended';
+  btnEndGame.setAttribute('hidden', '');
+
   const score    = gameState.totalScore;
   const stored   = recordScoreSync(score, PINK_MEDAL[0]);
   const colour   = medalColour(score);
@@ -253,6 +287,29 @@ async function endGame() {
        </p>`
     : '';
 
+  // Build found / missed word chips
+  const foundKeys  = new Set(gameState.foundWords.keys());
+  const allSorted  = [...gameState.allWords].sort((a, b) => a.word.localeCompare(b.word));
+  const foundWords = allSorted.filter(w => foundKeys.has(w.word));
+  const missedWords = allSorted.filter(w => !foundKeys.has(w.word));
+
+  function wordChips(list, cls) {
+    return list.map(w =>
+      `<span class="endgame-word ${cls}">${displayWord(w.word).toUpperCase()}</span>`
+    ).join('');
+  }
+
+  const wordRevealHtml = `
+    <div class="endgame-section-title">
+      Found (${foundWords.length})
+    </div>
+    <div class="endgame-word-grid">${wordChips(foundWords, 'found')}</div>
+    <div class="endgame-section-title">
+      Missed (${missedWords.length})
+    </div>
+    <div class="endgame-word-grid">${wordChips(missedWords, 'missed')}</div>
+  `;
+
   openModal(modalOverlay, modalContent, `
     <button class="modal-close" id="modal-close-btn">✕</button>
     <div class="modal-title">Game Over</div>
@@ -260,6 +317,7 @@ async function endGame() {
     <p>High Score: <strong>${stored.highScore}</strong></p>
     ${medalHtml}
     <p style="margin-top:12px;font-size:0.8rem;color:#888">${titles.fullTitle}</p>
+    ${wordRevealHtml}
     <button id="modal-new-game" style="margin-top:16px;padding:8px 18px;
       background:var(--accent);border:none;border-radius:8px;
       color:#fff;cursor:pointer;font-size:1rem;width:100%">
@@ -480,6 +538,9 @@ async function showLeaderboardModal() {
 // ─── Button handlers ──────────────────────────────────────────────────────────
 
 btnNewGame.addEventListener('click', () => startNewGame());
+btnEndGame.addEventListener('click', () => {
+  if (gameState.state === 'playing') endGame();
+});
 btnUndo.addEventListener('click', () => {
   if (gameState.selectedPositions.length) {
     if (detachInput) detachInput.reset(gameState.selectedPositions.slice(0, -1));
