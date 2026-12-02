@@ -1,15 +1,22 @@
 [project]
 name = "Wordiculum"
-version = "0.3.6"  # This should be your main version
+version = "0.3.20"
 description = "Experiment with Words"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.12,<3.13"
 dependencies = [
-    "flet==0.83.0"
+    "flet==1.1.4",
+    "certifi"
 ]
+
+[dependency-groups]
+dev = ["flet[all]==1.1.4"]
 
 [tool.flet]
 org = "com.gubbins_inc"
+bundle_id = "com.gubbins_inc.wordiculum"
+build_number = 44
+build_version = "0.3.20"
 product = "Wordiculum"
 company = "gubbins_inc"
 copyright = "built by Gordon Smith, no copyright ownership asserted"
@@ -18,11 +25,11 @@ copyright = "built by Gordon Smith, no copyright ownership asserted"
 path = "src"
 
 [tool.flet.android]
-package-name = "com.gubbins_inc.wordiculum"
-version-code = "29"  # This should match your build number
-min-sdk-version = "22"
-target-sdk-version = "33"
-permissions = ["INTERNET"]
+min_sdk_version = 24
+target_sdk_version = 36
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
 
 [tool.flet.assets]
 include = ["assets/*"]

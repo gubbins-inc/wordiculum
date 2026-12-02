@@ -19,6 +19,17 @@ src/assets/game_state.json
 src/assets/share_state.json
 
 # Local
+.venv/
+.env
 storage/
 *.lnk
 Output
+.claude/
+.superpowers/
+.vscode/
+
+# Runtime backup/temp variants must not enter source releases
+src/assets/settings.json.*
+src/assets/game_state.json.*
+src/assets/share_state.json.*
+

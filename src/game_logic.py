@@ -7,11 +7,13 @@ WordiculumGame class, word lookup, and dictionary creation.
 import asyncio
 import os
 import random
+import threading
 
 from config import ASSETS_DIR, WORDNET_PATH
 
 # Pre-built WordNet index: {word: [(pos, [offset_strings]), ...]}
 _wordnet_index = None
+_wordnet_lock = threading.Lock()
 
 
 def _build_wordnet_index(wordnet_path):
@@ -52,7 +54,9 @@ def _get_wordnet_index(wordnet_path):
     """Get or build the cached WordNet index."""
     global _wordnet_index
     if _wordnet_index is None:
-        _wordnet_index = _build_wordnet_index(wordnet_path)
+        with _wordnet_lock:
+            if _wordnet_index is None:
+                _wordnet_index = _build_wordnet_index(wordnet_path)
     return _wordnet_index
 
 
@@ -93,7 +97,7 @@ def lookup_wordnet(word, wordnet_path):
     return results
 
 
-async def fetch_definition(word):
+def _fetch_definition(word):
     wordtodefine = word.replace("*", "qu")
     definitions = lookup_wordnet(wordtodefine, WORDNET_PATH)
 
@@ -125,7 +129,11 @@ async def fetch_definition(word):
         return [no_def_msg] * 5
 
 
-async def create_dictionary(words):
+async def fetch_definition(word):
+    return await asyncio.to_thread(_fetch_definition, word)
+
+
+async def create_dictionary(words, cached=None):
     """
     Create a dictionary of word definitions.
 
@@ -135,12 +143,15 @@ async def create_dictionary(words):
     Returns:
         dict: Dictionary with words as keys and their definitions as values.
     """
-    dictionary = {}
-    for word in words:
-        dword = word[0]
-        definition = await fetch_definition(dword)
-        dictionary[dword] = definition
-    return dictionary
+    # Snapshot before yielding: a new game must not mutate this worker's inputs.
+    word_names = tuple(dict.fromkeys(word[0] for word in words))
+    existing = dict(cached or {})
+
+    def build():
+        return {word: existing[word] if word in existing else _fetch_definition(word)
+                for word in word_names}
+
+    return await asyncio.to_thread(build)
 
 
 def has_definition(word: str, wordnet_path: str) -> bool:
@@ -307,10 +318,7 @@ class WordiculumGame:
         Only runs if self.settings.remove_undefined is True.
         """
 
-        while not self.words.all_words:
-            await asyncio.sleep(0.25)  # Short sleep to prevent CPU thrashing
-
-        if not self.settings.remove_undefined:
+        if not self.settings.remove_undefined or not self.words.all_words:
             return
         words_to_remove = set()
 
@@ -497,6 +505,11 @@ class WordiculumGame:
             for i in range(4):
                 for j in range(4):
                     self.words.letter_usage[(i, j)] = 0
+        else:
+            # Restore newly eligible words without replacing saved paths or usage counts.
+            saved_names = {word for word, _ in self.words.remaining_words | self.words.found_words}
+            self.words.remaining_words.update(pair for pair in self.words.all_words
+                                              if pair[0] not in saved_names)
 
         self.max_tile_uses = self.calculate_max_tile_uses()
         self.rebuild_position_counts()

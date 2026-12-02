@@ -47,9 +47,37 @@ API_KEY = "wrd_pk_7f9a8b3c4d2e1f0"
 URL_BASE = "https://www.wordiculum.com/api/leaderboard_api.php"
 MODE_NAMES = {1: "Classic", 2: "Blitz", 3: "Rush"}
 
-VERS = "0.3.6"
+VERS = "0.3.20"
 
 CHANGE_LOG = [
+    "0.3.20: Deliver animated points before updating the score bar; keep every word at the three-letter animation duration.",
+    "0.3.19: Run ordinary scoring feedback at three-times speed; preserve tap cancellation and timed-mode exclusion.",
+    "0.3.18: Sequential Classic scoring feedback with interruptible final fade; no scoring animations or periodic leaderboard wait in timed play.",
+    "0.3.17: Fix leaderboard opt-in switch handling and registration-failure state.",
+    "0.3.16: Preserve existing Android player data across storage upgrades; fix changing animations after submitting words.",
+    "0.3.15: Keep clipboard service alive for Share/Load and backups; completed boards share as fresh playable grids.",
+    "0.3.14: Native-control fireworks and balloons for a completed board; static celebration with animations off.",
+    "0.3.13: Growing letters; consistent controls and panels; separate word/point progress bars, board-fact thermometer and full-height found-words panel.",
+    "V.0.3.12\n",
+    "1. Android temporarily locked to portrait while landscape layout is repaired.\n",
+    "V.0.3.11\n",
+    "1. Landscape keeps the complete board and word-entry controls together.\n",
+    "2. Rotation preserves tile selection; settings switches have larger touch targets.\n",
+    "V.0.3.10\n",
+    "1. Fixed Flet 1.x clipboard actions and the leaderboard website link.\n",
+    "2. Larger supporting controls and a clearer Submit button.\n",
+    "3. Shorter progress feedback; no progress-animation delay when animations are off or in timed modes.\n",
+    "V.0.3.9\n",
+    "1. Restored the complete Android word list; fixes valid words being rejected.\n",
+    "2. Existing games recover missing words without resetting score, found words or tile-use counts.\n",
+    "V.0.3.8\n",
+    "1. Updated to Flet 1.1.4 and Android 16 (API 36).\n",
+    "V.0.3.7\n",
+    "1. Updated to Flet 0.83.0 — modernised all API calls to match new framework. \n",
+    "2. Async improvements: blocking time.sleep() calls replaced with asyncio.sleep() throughout. \n",
+    "3. Help and hint handlers converted to async for smoother UI response. \n",
+    "4. Hint display refactored for cleaner layout and more reliable close behaviour. \n",
+    "5. App entry point updated to ft.run() with correct asset path resolution. \n",
     "V.0.3.6\n",
     "1. Re-link function for leaderboard (save your credentails). \n",
     "2. Sort leadeboard by high score or total score. \n",

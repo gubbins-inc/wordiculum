@@ -1,0 +1,122 @@
+{
+  "provenance": "Reconstructed from user screenshots, not the actual phone save. Board/die IDs/score/found names/four visible counters are transcribed. Remaining names derive from actual code32 wordlist and solver; valid paths are reconstructed, and unknown counters use fixture zeros.",
+  "grid": [
+    [
+      "m",
+      "t",
+      "o",
+      "x"
+    ],
+    [
+      "e",
+      "v",
+      "o",
+      "w"
+    ],
+    [
+      "e",
+      "f",
+      "n",
+      "o"
+    ],
+    [
+      "t",
+      "r",
+      "t",
+      "l"
+    ]
+  ],
+  "dice_grid": [
+    [
+      11,
+      3,
+      4,
+      16
+    ],
+    [
+      1,
+      5,
+      6,
+      13
+    ],
+    [
+      9,
+      14,
+      12,
+      10
+    ],
+    [
+      8,
+      2,
+      7,
+      15
+    ]
+  ],
+  "score": 41,
+  "found": [
+    "fee",
+    "fox",
+    "low",
+    "me",
+    "meet",
+    "note",
+    "now",
+    "own",
+    "ox",
+    "tow",
+    "town",
+    "vote",
+    "vow"
+  ],
+  "remaining": [
+    "er",
+    "eve",
+    "ever",
+    "fern",
+    "fever",
+    "font",
+    "fool",
+    "foot",
+    "free",
+    "fret",
+    "loo",
+    "loon",
+    "loot",
+    "lot",
+    "no",
+    "not",
+    "oft",
+    "on",
+    "over",
+    "overt",
+    "re",
+    "reef",
+    "ref",
+    "rev",
+    "tee",
+    "teem",
+    "tern",
+    "ton",
+    "too",
+    "tool",
+    "toot",
+    "tree",
+    "veer",
+    "vet",
+    "veto",
+    "won",
+    "wont",
+    "woo",
+    "woof",
+    "wool"
+  ],
+  "visible_usage": {
+    "0,1": 4,
+    "1,0": 5,
+    "2,0": 2,
+    "2,1": 2
+  },
+  "legacy_total_words": 62,
+  "legacy_total_score": 208,
+  "word_length_min": 2
+}

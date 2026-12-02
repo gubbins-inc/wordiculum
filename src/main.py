@@ -11,6 +11,7 @@ import os
 import json
 import asyncio
 import ast
+from word_feedback import WordFeedback, AcceptedWord
 from pathlib import Path
 
 from config import (
@@ -42,7 +43,8 @@ from scoring import (
 from ui_helpers import (
     create_container, create_switch_with_label, create_icon_button,
     adjust_theme_shade, get_adjacent_positions, word_to_circles,
-    case_insensitive_replace, close_snack, filter_found_words,
+    case_insensitive_replace, close_snack, filter_found_words, landscape_board_layout,
+    create_app_theme, create_stat_row, board_hud_snapshot, thermometer_caption, BoardCelebration,
 )
 
 
@@ -114,28 +116,59 @@ class Countdown(ft.Text):
 
 async def wait_for_dimensions(page):
     """
-    Return usable startup dimensions immediately.
-    Prefer stored dimensions, then seeded window dimensions, then sane defaults.
+    Wait until page.width / page.height report real values, then return
+    (width, height) as integers — width is always ≤ height (portrait convention).
+
+    Uses page.width/page.height only, not page.window.*, so it works on
+    Android where window properties are always None.  Polls up to
+    0.5 s to give Flutter time to deliver dims after the
+    first render.  Saves valid dims to settings for faster future starts.
     """
     settings = load_settings()
     stored_width, stored_height = settings["page_dims"]
 
-    if stored_width >= MIN_DIM and stored_height >= MIN_DIM:
+    def _ordered(w, h):
+        """Return (smaller, larger) so width is always the short axis."""
+        d1, d2 = int(round(w, 0)), int(round(h, 0))
+        return (d2, d1) if d1 > d2 else (d1, d2)
+
+    def _valid(w, h):
+        return w is not None and h is not None and w >= MIN_DIM and h >= MIN_DIM
+
+    def _should_save(pw, ph, sw, sh):
+        return _valid(pw, ph) and (pw, ph) != (sw, sh)
+
+    # Fast path: page already has valid dims (common on warm restarts).
+    if _valid(page.width, page.height):
+        pw, ph = _ordered(page.width, page.height)
+        if _should_save(pw, ph, stored_width, stored_height):
+            settings["page_dims"] = [pw, ph]
+            debounced_save_settings(settings)
+        sv_w = stored_width if _valid(stored_width, stored_height) else 0
+        sv_h = stored_height if _valid(stored_width, stored_height) else 0
+        return pw, ph
+
+    # Poll: Flutter sends dims asynchronously after the first page render.
+    timeout = 0
+    while not _valid(page.width, page.height) and timeout < 5:
+        await asyncio.sleep(0.1)
+        timeout += 1
+
+    if _valid(page.width, page.height):
+        pw, ph = _ordered(page.width, page.height)
+        if _should_save(pw, ph, stored_width, stored_height):
+            settings["page_dims"] = [pw, ph]
+            debounced_save_settings(settings)
+        sv_w = stored_width if _valid(stored_width, stored_height) else 0
+        sv_h = stored_height if _valid(stored_width, stored_height) else 0
+        return pw, ph
+
+    # Fallback: stored dims from a previous session on the same device.
+    if _valid(stored_width, stored_height):
         return stored_width, stored_height
 
-    window_width = page.window.width if page.window.width is not None else page.width
-    window_height = page.window.height if page.window.height is not None else page.height
-
-    if window_width is not None and window_height is not None:
-        dim1 = int(round(window_width, 0))
-        dim2 = int(round(window_height, 0))
-        width, height = ((dim2, dim1) if dim1 > dim2 else (dim1, dim2))
-        if width >= MIN_DIM and height >= MIN_DIM:
-            settings["page_dims"] = [width, height]
-            debounced_save_settings(settings)
-            return width, height
-
-    return 800, 600
+    # Last resort: portrait-friendly default for mobile.
+    return 400, 800
 
 
 async def nudge_window_layout(page: ft.Page):
@@ -157,13 +190,21 @@ async def nudge_window_layout(page: ft.Page):
 
 
 def preload_ui():
-    """
-    Create a simple preloading UI to display while waiting for dimensions.
-    """
+    """Show honest loading feedback while the local game is prepared."""
     return ft.Container(
-        content=ft.Text("THIS is Wordiculum... or it should be but the grid generating machine is reporting a NO LETTERS TO ARRANGE ERROR: REFILL LETTER TILES HOPPER. There must be a blockage in the random letters mixing chute. Please try flipping your screen around from portrait to landscape and then landscape to portrait to help shake them free.", size=20, weight=ft.FontWeight.BOLD, font_family="headersfont"
-                        ),
+        content=ft.Column(
+            controls=[
+                ft.Text("Wordiculum", size=32, weight=ft.FontWeight.BOLD, font_family="headersfont"),
+                ft.Text("Experiment with words", size=16),
+                ft.ProgressRing(width=28, height=28, stroke_width=3),
+                ft.Text("Preparing your game…", size=14),
+            ],
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=16,
+        ),
         alignment=ft.Alignment.CENTER,
+        padding=24,
         expand=True,
     )
 
@@ -180,6 +221,12 @@ async def main(page: ft.Page):
 
     # Set the page title and theme
     page.title = "Wordiculum: Experiment with words"
+    clipboard = ft.Clipboard()
+    # Flet 1.1.4/Python 3.12 can collect services held only by handler closures.
+    # Page.data is Python-only: retain one service for this page's lifetime.
+    page.data = {"clipboard": clipboard}
+    if page.platform == ft.PagePlatform.ANDROID and not page.web:
+        await page.set_allowed_device_orientations([ft.DeviceOrientation.PORTRAIT_UP])
     # Load settings
     settings = load_settings()
 
@@ -193,14 +240,10 @@ async def main(page: ft.Page):
 
     }
 
-    page.theme = ft.Theme(font_family="mainfont")
+    page.theme = create_app_theme()
 
     # Apply theme  from settings
     page.theme_mode = ft.ThemeMode.DARK if settings["theme"] == "dark" else ft.ThemeMode.LIGHT
-    # Seed the host window with a sane size so startup layout has valid dimensions.
-    stored_width, stored_height = settings["page_dims"]
-    page.window.width = stored_width if stored_width >= MIN_DIM else 800
-    page.window.height = stored_height if stored_height >= MIN_DIM else 600
     page.update()
 
     # Show the preloading UI
@@ -235,131 +278,90 @@ async def main(page: ft.Page):
         return star_size, spacing
 
     def on_resize(e):
-        """
-        Handles the resize event of the page.
-        This function adjusts the dimensions of the game grid and tiles based on the
-        new dimensions of the page. It updates the grid view and recalculates the 
-        tile dimensions to ensure they fit within the new page size. Additionally, 
-        it updates the grid with the current game state and refreshes the page.
-        Args:
-            e: The event object containing information about the resize event.
-        """
-        def get_page_dimensions():
-            """Get and validate page dimensions, handling orientation"""
-            settings = load_settings()
-            stored_width, stored_height = settings["page_dims"]
-
-            current_width = page.window.width if page.window.width is not None else page.width
-            current_height = page.window.height if page.window.height is not None else page.height
-
-            if current_width is None or current_height is None:
-                if stored_width > MIN_DIM and stored_height > MIN_DIM:
-                    return stored_width, stored_height
-                return None, None
-
-            dim1 = int(round(current_width, 0))
-            dim2 = int(round(current_height, 0))
-
-            # Store dimensions consistently - smaller is width, larger is height
-            width = min(dim1, dim2)
-            height = max(dim1, dim2)
-
-            # Check if dimensions are valid
-            if width < MIN_DIM or height < MIN_DIM:
-                if stored_width > MIN_DIM and stored_height > MIN_DIM:
-                    return stored_width, stored_height
-                else:
-                    return None, None
-
-            return width, height
-
-        # Handle flip message
-        flipme = ft.Text(
-            value="flip your device to landscape and back again.", color="green")
-        for control in list(page.controls):
-            if isinstance(control, ft.Text) and control.value == flipme.value:
-                page.controls.remove(control)
-
-        # Get and set dimensions
-        width, height = get_page_dimensions()
-        if not width or height is None:
-            page.controls.append(flipme)
-            page.update()
+        """Keep the live grid and input usable while reusing existing orientation controls."""
+        width, height = page.width, page.height
+        if not width or not height:
+            width, height = load_settings()["page_dims"]
+        if not width or not height:
             return
-
-        game.gridstates.true_page_width = width
-        game.gridstates.true_page_height = height
-
-        # Update container widths based on new dimensions
+        is_landscape = width > height
+        padding = getattr(getattr(page, "media", None), "padding", None)
+        vertical_padding = (getattr(padding, "top", 0) or 0) + (getattr(padding, "bottom", 0) or 0)
+        layout = landscape_board_layout(width, height, vertical_padding) if is_landscape else None
+        game.gridstates.true_page_width = layout["left_width"] if layout else min(width, height)
+        game.gridstates.true_page_height = max(width, height)
+        if layout:
+            right_stuff.width = layout["right_width"]
         set_container_widths()
-
-        # Calculate grid height based on page dimensions and constants
-        full_grid_height = int(
-            round((((game.gridstates.true_page_height / 16) * ph_const)+5)*4, 0))
-        input_row.width = game.gridstates.true_page_width*0.98
-
-        # Calculate tile size differently based on orientation
-        if game.gridstates.true_page_width > game.gridstates.true_page_height:  # Landscape mode
-            tile_size = int(round(game.gridstates.true_page_width * 1.85, 0))
-            if tile_size > 1150:  # Cap tile size at 1024
-                tile_size = 1150
-        else:  # Portrait mode
-            tile_size = int(round(full_grid_height * 3.3, 0))
-        if tile_size < 815:  # Minimum tile size of 100
-            tile_size = 815
-
-        # Update stored tile dimensions
-        game.gridstates.letter_tile_dims = [tile_size, 1.3]
+        input_row.width = game.gridstates.true_page_width * 0.98
         grid_container.width = game.gridstates.true_page_width
-
-        # Clear and reset grid view controls
-        grid_view.controls.clear()
-        grid_view.width = int(round(game.gridstates.true_page_width * 0.4, 0))
-
-        # Calculate valid next positions if there are selected positions
+        grid_container.padding = ft.Padding.only(
+            right=15, top=24 if game.settings.playstyle == 0 else 0)
+        if layout:
+            game.gridstates.letter_tile_dims = [layout["tile_base"] * 16, 1.3]
+            grid_height = 4 * int(layout["tile_base"] * 1.3) + 15
+            main_content.content.controls = portrait_controls[3:]
+            right_stuff.content.controls = portrait_controls[:3] + landscape_controls
+            main_content.content.spacing = 8
+            main_content.height = layout["available_height"]
+            right_stuff.height = layout["available_height"]
+            right_stuff.content.scroll = ft.ScrollMode.AUTO
+            right_stuff.content.spacing = 8
+            duplicate_found_words_container.width = layout["right_width"]
+            duplicate_word_list.width = layout["right_width"]
+            duplicate_found_words_container.height = max(48, layout["available_height"] * 0.22)
+            duplicate_word_list.height = max(80, layout["available_height"] * 0.35)
+            for panel in (duplicate_found_words_container, duplicate_word_list):
+                if isinstance(panel.content, ft.Column):
+                    panel.content.width = layout["right_width"]
+            controls_layout.width = layout["right_width"]
+            buttonmessagecontainer.width = layout["right_width"]
+            for score_control in (score_stack, score_vis_container, score_display_container,
+                                  score_visualiser, hint_visualiser, score_under,
+                                  words_progress_stack, points_progress_stack, points_visualiser):
+                score_control.width = layout["right_width"] * 0.95
+        else:
+            full_height = int(round((((height / 16) * ph_const) + 5) * 4))
+            # Reserve page insets, row padding,25px meter,gap and the three tile gaps.
+            tile_budget = max(1, width - 26 - 15 - 25 - 10 - 15)
+            tile_base = min(int(round(max(815, full_height * 3.3) / 16)),
+                            max(1, int(tile_budget / (4 * 1.3))))
+            game.gridstates.letter_tile_dims = [tile_base * 16, 1.3]
+            grid_height = full_height
+            right_stuff.content.controls = landscape_controls
+            main_content.content.controls = portrait_controls
+            main_content.content.spacing = 10
+            main_content.height = None
+        for indicator in (outer_container, markers_container, progress_stack):
+            indicator.height = grid_height
+        right_stuff.visible = is_landscape
+        word_list.visible = not is_landscape and not (game.settings.playstyle == 0 and game.state)
+        duplicate_word_list.visible = not (game.settings.playstyle == 0 and game.state)
+        found_words_container.visible = not is_landscape
+        layout_play_panels()
         valid_next = None
         if game.gridstates.selected_positions:
-            valid_next = [(pos, direction) for pos, direction in get_adjacent_positions(
-                game.gridstates.selected_positions[-1][0],
-                game.gridstates.selected_positions[-1][1]
-            )]
-
-        current_page_width = page.window.width or page.width or game.gridstates.true_page_width
-        current_page_height = page.window.height or page.height or game.gridstates.true_page_height
-        is_landscape = current_page_width > current_page_height
-
-        if is_landscape:
-            # right.stuff.align
-            right_stuff.visible = True
-            duplicate_found_words_container.width = current_page_width-game.gridstates.true_page_width
-            duplicate_word_list.width = current_page_width-game.gridstates.true_page_width
-            duplicate_found_words_container.height = game.gridstates.true_page_height/3.5
-            duplicate_word_list.height = game.gridstates.true_page_height/3.5
-            right_stuff.width = current_page_width-game.gridstates.true_page_width
-            right_stuff.height = game.gridstates.true_page_height
-            word_list.visible = False
-            found_words_container.visible = False
-        else:
-            word_list.visible = True
-            found_words_container.visible = True
-            right_stuff.visible = False
-
+            valid_next = get_adjacent_positions(*game.gridstates.selected_positions[-1])
+        update_grid(grid_view, game.gridstates.grid, game.gridstates.dice_grid,
+                    selected_positions=game.gridstates.selected_positions,
+                    highlighted_positions=set(), valid_next=valid_next)
+        big_word_progress_updater(do_proc=True)
         page.update()
 
-        # Update grid display with current game state
-        update_grid(
-            grid_view,
-            game.gridstates.grid,
-            game.gridstates.dice_grid,
-            selected_positions=game.gridstates.selected_positions,
-            highlighted_positions=set(),
-            valid_next=valid_next
-        )
-
-        # Update big word progress display
-        big_word_progress_updater(do_proc=True)
-
-    page.on_resize = on_resize
+    def layout_play_panels():
+        """Use remaining portrait space; keep the board scrollable with a short/keyboard viewport."""
+        width, height = page.width or 0, page.height or 0
+        padding = getattr(getattr(page, "media", None), "padding", None)
+        usable_height = height - (getattr(padding, "top", 0) or 0) - (getattr(padding, "bottom", 0) or 0)
+        fill = (0 < width <= height and usable_height >= 600 and game.settings.playstyle == 0
+                and game.state and not word_list.visible)
+        found_words_container.expand = fill
+        main_content.content.scroll = None if fill else ft.ScrollMode.AUTO
+        if fill:
+            main_content.height = usable_height
+            found_words_container.height = None
+        elif found_words_container.height is None:
+            found_words_container.height = max(80, height * 0.12)
 
     def set_container_widths():
         """
@@ -398,9 +400,10 @@ async def main(page: ft.Page):
         game.settings.show_alt_paths = altpath_switch.value
         game.settings.show_score_bubbles = score_bubble_switch.value
 
-        # Get window width, using minimum dimension threshold
-        window_width = page.window.width or game.gridstates.true_page_width
-        window_height = page.window.height or game.gridstates.true_page_height
+        # Prefer page.width/height (works on Android); fall back to
+        # page.window.* (desktop) then stored true_page dims.
+        window_width = page.width or page.window.width or game.gridstates.true_page_width
+        window_height = page.height or page.window.height or game.gridstates.true_page_height
 
         if window_width > MIN_DIM:
             width_holder = int(round(window_width))
@@ -432,6 +435,8 @@ async def main(page: ft.Page):
         else:
             # Proportional width for smaller screens
             imgtitle.width = int(round(width_holder * 0.55, 0))
+        if width_holder > height_holder:
+            imgtitle.width = min(imgtitle.width, max(80, right_stuff.width - 116))
 
         # Set height proportion constant based on window height
         if height_holder > 750:
@@ -442,27 +447,17 @@ async def main(page: ft.Page):
         full_grid_height = int(
             round((((height_holder / 16) * ph_const)+5)*4, 0))
 
-        if game.gridstates.true_page_width > game.gridstates.true_page_height:  # Landscape mode
-            tile_size = int(round(game.gridstates.true_page_width * 1.85, 0))
-            if tile_size > 1150:  # Cap tile size at 1024
-                tile_size = 1150
-        else:  # Portrait mode
-            tile_size = int(round(full_grid_height * 3.3, 0))
-        if tile_size < 815:  # Minimum tile size of 100
-            tile_size = 815
 
-        # Store letter tile dimensions for later use
-        game.gridstates.letter_tile_dims = [tile_size, ph_const]
 
         # Adjust font sizes based on window height
         if height_holder > 600:
-            score_display.size = 20
-            found_words_display.size = 16
-            found_words_display2.size = 16
+            score_display.size = 14
+            found_words_display.size = 14
+            found_words_display2.size = 14
         else:
-            score_display.size = 16
-            found_words_display.size = 12
-            found_words_display2.size = 12
+            score_display.size = 14
+            found_words_display.size = 14
+            found_words_display2.size = 14
 
         # Calculate progress bar dimensions
         full_grid_height = int(
@@ -514,22 +509,23 @@ async def main(page: ft.Page):
             round(game.gridstates.true_page_width * 0.85, 0))
         score_under.width = int(
             round(game.gridstates.true_page_width * 0.85, 0))
-        score_display.width = int(
-            round(game.gridstates.true_page_width * 0.85, 0))
+        score_display.width = None
+        for bar in (words_progress_stack, points_progress_stack, points_visualiser):
+            bar.width = score_stack.width
 
         # Set sidebar height
         sidebar.height = int(round(height_holder * .85, 0))
 
         # scores pagelet sizing
         scores_pagelet.width = int(
-            round(game.gridstates.true_page_width * 3.5, 0))
+            round(width_holder * 0.96, 0))
         scores_pagelet.alignment = ft.Alignment.TOP_CENTER
         scores_pagelet.height = int(
-            round(game.gridstates.true_page_height * 3.5, 0))
+            round(height_holder * 0.90, 0))
         scores_tabs.width = int(
-            round(game.gridstates.true_page_width * 1.6, 0))
+            round(width_holder * 0.90, 0))
         scores_tabs.height = int(
-            round(game.gridstates.true_page_height * 1.6, 0))
+            round(height_holder * 0.78, 0))
         # scores_tabs.grid_items.width = int(round(game.gridstates.true_page_height * 0.4, 0))
         playerdetails.width = int(round(game.gridstates.true_page_width, 0))
 
@@ -574,7 +570,7 @@ async def main(page: ft.Page):
         # Calculate and set score display font size
         scoresize = round(game.gridstates.true_page_width/20, 0)
         scoresize = max(14, min(20, scoresize))  # Clamp between 14 and 20
-        score_display.size = scoresize
+        score_display.size = 14
 
         # Update control layout dimensions
         controls_layout.width = NEAR_FULL_WID
@@ -584,20 +580,10 @@ async def main(page: ft.Page):
         # Update big word progress
         big_word_progress_updater()
 
-        # Create new grid view with updated dimensions
-        grid_view = ft.Column(
-            spacing=5,
-            controls=[],
-            width=int(round(game.gridstates.true_page_width * 0.4, 0)),
-            expand=True
-        )
 
-        # Update grid display and refresh page
-        update_grid(grid_view, game.gridstates.grid, game.gridstates.dice_grid)
-        page.update()
 
     # Initialize main game instance
-    game = WordiculumGame()
+    game = await asyncio.to_thread(WordiculumGame)
 
     # Controller/gamepad navigation state.
     # 'active' shows the cursor; first arrow key press activates it.
@@ -667,94 +653,96 @@ async def main(page: ft.Page):
     # Wrap title image in container
     imgtitle_container = ft.Container(imgtitle)
 
-    # Create score display text component
-    score_display = ft.Text(
-        f"Score: {game.scores.total_score}",
-        size=scoresize,
-        font_family="headersfont",
-        width=game.gridstates.true_page_width*0.85,
-        text_align=ft.TextAlign.CENTER,
-        expand=True,
-        max_lines=1,
-        overflow=ft.TextOverflow.ELLIPSIS,
-        height=30
-    )
+    # Session-only display preferences; never added to the saved game schema.
+    score_hud_state = {"thermometer": 0}
+    score_sync_lock = asyncio.Lock()
 
-    # Create progress bars for score visualization
+    async def sync_scores(force=False):
+        """Serialize checkpoint/end-game requests without holding up word input."""
+        async with score_sync_lock:
+            return await asyncio.to_thread(submit_score_to_leaderboard, game, manager, force=force)
 
-    # Main score progress bar
+    # Independent word and point progress; both maximums follow Show Max Score.
+    score_display = ft.Text("0 points", size=14, font_family="headersfont",
+                            text_align=ft.TextAlign.CENTER, max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS)
+    score_metric_label = ft.Text("0 words found", size=14, font_family="headersfont",
+                                 text_align=ft.TextAlign.CENTER, max_lines=1,
+                                 overflow=ft.TextOverflow.ELLIPSIS)
+    bar_width = game.gridstates.true_page_width * 0.85
     score_visualiser = ft.ProgressBar(
-        bgcolor=ft.Colors.TRANSPARENT,
-        color=ft.Colors.TERTIARY_CONTAINER,
-        value=0.05,
-        expand=True,
-        height=30,
-        width=game.gridstates.true_page_width*0.85,
-        border_radius=10,
-    )
-
-    # Hint threshold indicator
-    hint_visualiser = ft.ProgressBar(
-        bgcolor=ft.Colors.INDIGO_400,
-        color=ft.Colors.PRIMARY_CONTAINER,
-        value=1,
-        expand=True,
-        height=30,
-        width=game.gridstates.true_page_width*0.85,
-        border_radius=10,
-    )
-
-    # Progress bar for score animations
+        bgcolor=ft.Colors.TRANSPARENT, color=ft.Colors.with_opacity(0.35, ft.Colors.BLUE_300),
+        value=0, height=28, width=bar_width, border_radius=10)
     score_under = ft.ProgressBar(
-        bgcolor=ft.Colors.TRANSPARENT,
-        color=ft.Colors.YELLOW_700,
-        value=0.04,
-        expand=True,
-        height=30,
-        width=game.gridstates.true_page_width*0.85,
-        border_radius=10,
-    )
-
-    # Container for score display
-    score_display_container = ft.Container(
-        content=score_display,
-        width=game.gridstates.true_page_width*0.85,
-        expand=True,
-        border=ft.Border.all(1, ft.Colors.ON_TERTIARY_CONTAINER),
-        border_radius=10,
-        alignment=ft.Alignment.CENTER,
-        height=30,
-    )
-
-    # Container for score visualizer
+        bgcolor=ft.Colors.TRANSPARENT, color=ft.Colors.with_opacity(0.35, ft.Colors.BLUE_400),
+        value=0, height=28, width=bar_width, border_radius=10)
+    hint_visualiser = ft.ProgressBar(
+        bgcolor=ft.Colors.with_opacity(0.08, ft.Colors.BLUE_300),
+        color=ft.Colors.with_opacity(0.16, ft.Colors.BLUE_300),
+        value=1, height=28, width=bar_width, border_radius=10)
+    points_visualiser = ft.ProgressBar(
+        bgcolor=ft.Colors.with_opacity(0.06, ft.Colors.PINK_300),
+        color=ft.Colors.with_opacity(0.35, ft.Colors.PINK_300),
+        value=0, height=28, width=bar_width, border_radius=10)
     score_vis_container = ft.Container(
-        content=score_visualiser,
-        width=game.gridstates.true_page_width*0.85,
-        expand=True,
-        alignment=ft.Alignment.CENTER,
-        height=30,
-        border_radius=10,
-    )
+        content=score_metric_label, width=bar_width, height=28,
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.45, ft.Colors.BLUE_300)),
+        border_radius=10, alignment=ft.Alignment.CENTER)
+    score_display_container = ft.Container(
+        content=score_display, width=bar_width, height=28,
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.45, ft.Colors.PINK_300)),
+        border_radius=10, alignment=ft.Alignment.CENTER)
+    words_progress_stack = ft.Stack(
+        [hint_visualiser, score_under, score_visualiser, score_vis_container],
+        width=bar_width, height=28)
+    points_progress_stack = ft.Stack(
+        [points_visualiser, score_display_container], width=bar_width, height=28)
+    score_stack = ft.Column(
+        [words_progress_stack, points_progress_stack], width=bar_width,
+        height=60, spacing=4, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
 
-    # Stack all score components together
-    score_stack_controls: list[ft.Control] = []
-    if game.settings.playstyle == 0:
-        score_stack_controls.append(hint_visualiser)
-    score_stack_controls.extend([
-        score_under,
-        score_visualiser,
-        score_display_container,
-    ])
+    def score_hud_values():
+        return board_hud_snapshot(
+            game.words.all_words, game.words.found_words, game.scores.total_score,
+            show_max=bool(game_mode_switch.value),
+        )
 
-    score_stack = ft.Stack(
-        controls=score_stack_controls,
-        width=game.gridstates.true_page_width*0.85,
-        expand=True,
-        alignment=ft.Alignment.CENTER,
-        height=30,
-    )
+    def refresh_score_hud(update_bars=True):
+        values = score_hud_values()
+        points = board_hud_snapshot(
+            game.words.all_words, game.words.found_words,
+            score_hud_state.get("feedback_points", game.scores.total_score),
+            metric="points", show_max=bool(game_mode_switch.value))
+        score_metric_label.value = values["label"]
+        score_display.value = points["label"]
+        points_visualiser.value = points["fraction"]
+        foreground = ft.Colors.WHITE if page.theme_mode == ft.ThemeMode.DARK else ft.Colors.BLACK
+        score_display.color = score_metric_label.color = game_buttons_message.color = foreground
+        # Hint availability and its marker remain word-based.
+        hint_visualiser.visible = game.settings.playstyle == 0
+        if update_bars:
+            score_visualiser.value = values["fraction"]
+            score_under.value = values["fraction"]
+        return values
+
+    def refresh_thermometer():
+        label, description = thermometer_caption(
+            game.words.all_words, game.words.big_word_threshold, score_hud_state["thermometer"])
+        big_words_text.controls = create_vertical_text(
+            label, size=16 if score_hud_state["thermometer"] == 0 else 13,
+            color=ft.Colors.GREEN_200, stroke_color=ft.Colors.GREEN_900,
+            spacing=-5, weight=ft.FontWeight.W_200).controls
+        thermometer_target.tooltip = description + " Tap to cycle board facts."
+
+    def cycle_thermometer(e):
+        score_hud_state["thermometer"] = (score_hud_state["thermometer"] + 1) % 4
+        refresh_thermometer()
+        page.update()
 
     manager = LeaderboardManager()
+    # Account and preference callbacks must not save competing stale snapshots.
+    settings.update(manager.settings)
+    manager.settings = settings
 
     playtext = ft.Text("Click on a player for more detail")
     medalrow = ft.Row(
@@ -791,7 +779,7 @@ async def main(page: ft.Page):
         account_info = f"WORDICULUM_ACCOUNT_INFO\nUUID: {uuid}\nNickname: {nickname}"
 
         # Copy to clipboard
-        await page.clipboard.set(account_info)
+        await clipboard.set(account_info)
 
         # Show confirmation
         show_snack(page, "Account info copied to clipboard. Save this information in a secure place (email to yourself, notes app, etc.)", bold=False, action="OK")
@@ -806,7 +794,7 @@ async def main(page: ft.Page):
 
         try:
             # Get clipboard content
-            clipboard_text = await page.clipboard.get()
+            clipboard_text = await clipboard.get() or ""
 
             # Check if it's our formatted account info
             if not clipboard_text.startswith("WORDICULUM_ACCOUNT_INFO"):
@@ -817,7 +805,7 @@ async def main(page: ft.Page):
                         "Invalid account info format. Please copy the exact text that was provided when you backed up your account."),
                     actions=[
                         ft.TextButton("OK", on_click=lambda e: close_dialog(
-                            e, invalid_format_dialog))
+                            e, invalid_format_dialog) , height=48,)
                     ],
                 )
                 page.overlay.append(invalid_format_dialog)
@@ -844,7 +832,7 @@ async def main(page: ft.Page):
                         "Could not find UUID in the clipboard data."),
                     actions=[
                         ft.TextButton("OK", on_click=lambda e: close_dialog(
-                            e, missing_uuid_dialog))
+                            e, missing_uuid_dialog) , height=48,)
                     ],
                 )
                 page.overlay.append(missing_uuid_dialog)
@@ -869,7 +857,7 @@ async def main(page: ft.Page):
                         f"Account restored successfully!\nUUID: {uuid}\nNickname: {nickname}"),
                     actions=[
                         ft.TextButton(
-                            "OK", on_click=lambda e: close_dialog(e, success_dialog))
+                            "OK", on_click=lambda e: close_dialog(e, success_dialog) , height=48,)
                     ],
                 )
 
@@ -881,7 +869,7 @@ async def main(page: ft.Page):
                 page.update()
 
             # Verify with server
-            success, message = verify_player(uuid, nickname)
+            success, message = await asyncio.to_thread(verify_player, uuid, nickname)
 
             if not success:
                 # UUID verification failed
@@ -891,7 +879,7 @@ async def main(page: ft.Page):
                     content=ft.Text(f"{message}\n\n Sorry!"),
                     actions=[
                         ft.TextButton(
-                            "Damn :(", on_click=lambda e: close_dialog(e, verify_dialog))
+                            "Damn :(", on_click=lambda e: close_dialog(e, verify_dialog) , height=48,)
                     ],
                 )
                 page.overlay.append(verify_dialog)
@@ -910,7 +898,7 @@ async def main(page: ft.Page):
                 content=ft.Text(f"Error: {e}"),
                 actions=[
                     ft.TextButton(
-                        "OK", on_click=lambda e: close_dialog(e, error_dialog))
+                        "OK", on_click=lambda e: close_dialog(e, error_dialog) , height=48,)
                 ],
             )
             page.overlay.append(error_dialog)
@@ -941,7 +929,7 @@ async def main(page: ft.Page):
 
         results = {}
         for name, params in queries:
-            result, error = api_request(params=params)
+            result, error = await asyncio.to_thread(api_request, params=params)
             if result:
                 results[name] = result
             await asyncio.sleep(0.05)  # Small delay between requests
@@ -1061,7 +1049,7 @@ async def main(page: ft.Page):
             for i, score in enumerate(scores[:10], 1):
                 medal_color = {
                     1: ft.Colors.YELLOW_ACCENT_400,
-                    2: ft.Colors.WHITE70,
+                    2: ft.Colors.with_opacity(0.7, ft.Colors.WHITE),
                     3: ft.Colors.ORANGE_400
                 }.get(i, ft.Colors.LIGHT_BLUE_300)
                 player_uuid = score['player_id']
@@ -1071,14 +1059,14 @@ async def main(page: ft.Page):
                     ft.Icon(ft.Icons.EMOJI_EVENTS, size=30, color=medal_color),
                     ft.Text(f"#{i} Global", size=13,
                             weight=ft.FontWeight.BOLD),
-                    ft.Text(score['nickname'], size=11),
-                    ft.Text(f"{ranking_text}: {score['score']}", size=10),
+                    ft.Text(score['nickname'], size=12),
+                    ft.Text(f"{ranking_text}: {score['score']}", size=12),
                 ]
 
                 # Only add medals count for Classic mode
                 if mode_id == 1:
                     column_controls.append(
-                        ft.Text(f"Medals: {score['medals_count']}", size=10))
+                        ft.Text(f"Medals: {score['medals_count']}", size=12))
 
                 grid_items.append(
                     ft.Container(
@@ -1120,7 +1108,7 @@ async def main(page: ft.Page):
         def refresh_scores(e):
             # First load the latest settings to get updated high scores
             settings = load_settings()
-            manager.settings = settings  # Update the manager's settings with fresh data
+            manager.settings.update(settings)  # Keep the shared settings identity
             # Update each tab's content
             score_tab_views.controls[0] = create_mode_container(
                 "Classic", 1, ft.Icons.EMOJI_EVENTS, ft.Colors.PINK_300)
@@ -1153,7 +1141,8 @@ async def main(page: ft.Page):
                         ranking_switch,
                         ft.IconButton(
                             icon=ft.Icons.REFRESH,
-                            on_click=refresh_scores
+                            on_click=refresh_scores,
+                            height=48, width=48,
                         )
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1165,7 +1154,8 @@ async def main(page: ft.Page):
                                 weight=ft.FontWeight.BOLD),
                         ft.IconButton(
                             icon=ft.Icons.REFRESH,
-                            on_click=refresh_scores
+                            on_click=refresh_scores,
+                            height=48, width=48,
                         )
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1189,7 +1179,7 @@ async def main(page: ft.Page):
             "Link to Leaderboard",
             style=ft.ButtonStyle(
                 color=ft.Colors.ON_PRIMARY, bgcolor=ft.Colors.ON_PRIMARY_CONTAINER),
-            on_click=lambda _: page.launch_url("https://www.wordiculum.com"))
+            url="https://www.wordiculum.com" , height=48,)
 
         status_msgs = ft.Column(
             controls=[
@@ -1210,11 +1200,11 @@ async def main(page: ft.Page):
 
         nickname_field = ft.TextField(label="Nickname", visible=False,
                                       bgcolor=ft.Colors.LIGHT_GREEN_500,
-                                      color=ft.Colors.BLACK45, min_lines=2,
+                                      color=ft.Colors.with_opacity(0.45, ft.Colors.BLACK), min_lines=2,
                                       text_style=ft.TextStyle(
                                           color=ft.Colors.BLACK, weight=ft.FontWeight.BOLD),
                                       label_style=ft.TextStyle(
-                                          color=ft.Colors.BLACK45, weight=ft.FontWeight.BOLD),
+                                          color=ft.Colors.with_opacity(0.45, ft.Colors.BLACK), weight=ft.FontWeight.BOLD),
                                       focused_border_color=ft.Colors.WHITE, focused_border_width=3)
         nickname_submit = ft.Button(
             "Submit",
@@ -1225,7 +1215,8 @@ async def main(page: ft.Page):
                 text_style=ft.TextStyle(
                     weight=ft.FontWeight.BOLD,
                 )
-            )
+            ),
+            height=48,
         )
 
         nicknamecontainer = ft.Container(
@@ -1265,7 +1256,8 @@ async def main(page: ft.Page):
         update_settings_display(optinn)
 
         def handle_opt_in_change(e):
-            opt_in_switch.value = e.data == "true"
+            opt_in_switch.value = bool(e.control.value)
+            requested_opt_in = opt_in_switch.value
             if opt_in_switch.value and consent_box.value:
                 opt_in_status = True
                 # Opting in
@@ -1289,6 +1281,7 @@ async def main(page: ft.Page):
                         nicknamecontainer.height = 120
                         page.update()
                     else:
+                        opt_in_status = False
                         status_text.value = "Failed to generate UUID. Check network connection."
                         opt_in_switch.value = False
                         page.update()
@@ -1307,13 +1300,13 @@ async def main(page: ft.Page):
                 page.run_task(nickname_field.focus)
             else:
                 # Opting out
-                status_text.value = "Opted out of leaderboard"
+                status_text.value = ("Please tick 'I consent' before opting into the leaderboard."
+                                     if requested_opt_in else "Opted out of leaderboard")
                 nickname_field.visible = False
                 nickname_submit.visible = False
                 nicknamecontainer.height = 30
                 opt_in_status = False
                 opt_in_switch.value = False
-                manager.save_settings()
                 page.update()
 
             manager.settings['leaderboardoptin'] = opt_in_status
@@ -1377,8 +1370,8 @@ async def main(page: ft.Page):
         nickname_field.on_submit = check_nickname
         nickname_submit.on_click = check_nickname
 
-        sub_meds = ft.Button("submit medals")
-        sub_scores = ft.Button("submit scores")
+        sub_meds = ft.Button("submit medals" , height=48,)
+        sub_scores = ft.Button("submit scores" , height=48,)
 
         manual_submits = ft.Container(content=ft.Column(controls=[
             sub_meds,
@@ -1416,8 +1409,8 @@ async def main(page: ft.Page):
                 content=ft.Text(
                     "This will permanently delete all your leaderboard data. This cannot be undone. Are you sure?"),
                 actions=[
-                    ft.TextButton("Cancel", on_click=close_dlg),
-                    ft.TextButton("Delete", on_click=confirm_delete),
+                    ft.TextButton("Cancel", on_click=close_dlg , height=48,),
+                    ft.TextButton("Delete", on_click=confirm_delete , height=48,),
                 ],
                 actions_alignment=ft.MainAxisAlignment.END,
             )
@@ -1431,7 +1424,8 @@ async def main(page: ft.Page):
             "Delete My Data",
             color=ft.Colors.RED_400,
             on_click=handle_delete_data,
-            visible=manager.settings.get('uuid') is not None
+            visible=manager.settings.get('uuid') is not None,
+            height=48,
         )
 
 
@@ -1439,7 +1433,8 @@ async def main(page: ft.Page):
         UUIDbackup_button = ft.Button(
             "Backup Account Info",
             on_click=lambda _: page.run_task(copy_account_info_to_clipboard, page, manager),
-            icon=ft.Icons.BACKUP
+            icon=ft.Icons.BACKUP,
+            height=48,
         )
 
         UUIDrestore_button = ft.Button(
@@ -1451,7 +1446,8 @@ async def main(page: ft.Page):
                 update_settings_display,  # Pass the function as a parameter
                 opt_in_switch
             ),
-            icon=ft.Icons.RESTORE
+            icon=ft.Icons.RESTORE,
+            height=48,
         )
 
         # Add these buttons to your settings container
@@ -1556,7 +1552,8 @@ async def main(page: ft.Page):
                                 on_click=lambda e: [setattr(scores_pagelet, 'visible', False),
                                                     setattr(
                                     main_content, 'visible', True),
-                                    page.update()]
+                                    page.update()],
+                                height=48, width=48,
                             )
                         ],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1589,7 +1586,7 @@ async def main(page: ft.Page):
         on_resize(None)
         page.update()
 
-    def on_input_change(e):
+    def on_input_change(e, *, preserve_feedback=False):
         """
         Handle changes to the word input field and update found words display.
 
@@ -1597,6 +1594,10 @@ async def main(page: ft.Page):
             e (ft.ControlEvent): The input change event
         """
 
+        feedback = (grid_view.data or {}).get("feedback")
+        if feedback and not preserve_feedback and feedback.cancel(refresh=False):
+            update_grid(grid_view, game.gridstates.grid, game.gridstates.dice_grid,
+                        selected_positions=game.gridstates.selected_positions, instant=True)
         current_input = word_input.value.lower()
 
         # Filter words based on current input
@@ -1630,20 +1631,22 @@ async def main(page: ft.Page):
 
     # Found Words Display Title
     found_words_display = ft.Text(
-        "Found words:",  # Initial text indicating where found words will be listed
-        size=foundwords,  # Font size based on screen size
+        "No words found yet.",  # Initial text indicating where found words will be listed
+        size=14,  # Font size based on screen size
+        style=ft.TextStyle(height=1.45),
     )
     # Found Words Display Title
     found_words_display2 = ft.Text(
-        "Found words:",  # Initial text indicating where found words will be listed
-        size=foundwords,  # Font size based on screen size
+        "No words found yet.",  # Initial text indicating where found words will be listed
+        size=14,  # Font size based on screen size
+        style=ft.TextStyle(height=1.45),
     )
 
     # Container for Displaying Found Words
-    found_words_container = ft.Container(
+    found_words_container = create_container(
         content=ft.Column(
             # Initialize with the found words title
-            controls=[found_words_display],
+            controls=[ft.Text("Found words · 0", size=14, font_family="headersfont"), found_words_display],
             scroll=ft.ScrollMode.AUTO,  # Enable scrolling if content exceeds container height
             spacing=6,  # Space between elements in the column
             width=int(
@@ -1652,10 +1655,11 @@ async def main(page: ft.Page):
             expand=True,  # Allow the container to expand vertically
         ),
         height=container_height,  # Fixed height based on screen size
-        border=ft.Border.all(1, ft.Colors.GREY_400),  # Set border properties
-        border_radius=3,  # Rounded corners for the container
-        padding=ft.Padding.only(left=8, top=4, right=8, bottom=0),  # Padding inside the container
-        margin=ft.Margin.only(left=3, top=3, right=3, bottom=3),  # Margin above the container
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.30, ft.Colors.BLUE_300)),  # Set border properties
+        border_radius=12,  # Rounded corners for the container
+        padding=ft.Padding.all(12),  # Padding inside the container
+        margin=ft.Margin.symmetric(horizontal=4, vertical=4),  # Margin above the container
+        accent=ft.Colors.BLUE_300,
     )
 
     # Grid Display (4x4 letter grid)
@@ -1695,7 +1699,7 @@ async def main(page: ft.Page):
             return False, f"Error checking definitions: {str(e)}"
 
         # Submit to API
-        result, error = submit_word_to_api(word, API_KEY)
+        result, error = await asyncio.to_thread(submit_word_to_api, word, API_KEY)
 
         if error:
             return False, f"API error: {error}"
@@ -1727,14 +1731,15 @@ async def main(page: ft.Page):
         # Create the switch with initial value from settings
         switch = ft.Switch(
             value=settings[setting_key],
-            height=20,
-            width=30
+            height=48,
+            width=56,
+            tooltip="Animations" if setting_key == "do_animations" else label_text,
         )
 
         # Create the label below the switch
         label = ft.Text(
             label_text,
-            size=11,
+            size=12,
             text_align=ft.TextAlign.CENTER,
             weight=ft.FontWeight.W_500,
         )
@@ -1780,25 +1785,8 @@ async def main(page: ft.Page):
         # Update game settings
         game.settings.do_animations = e.control.value
 
-        # Collect all animation containers that are currently on the page
-        containers = [
-            container for container in tile_animations.arrow_containers.values()
-            if container and container.page
-        ] + [
-            container for container in [tile_animations.first_letter_container, tile_animations.end_marker_container]
-            if container and container.page
-        ]
-
-        # Update animation settings for all containers
-        for container in containers:
-            container.scale = 0.5 if e.control.value else 1  # Set initial scale
-            container.animate_scale = (
-                ft.Animation(900, ft.AnimationCurve.BOUNCE_OUT)
-                if e.control.value else None
-            )
-            container.update()
-
-        # Update grid display
+        # Redraw current content; the render signature includes do_animations.
+        # Submission replaces marker controls, so never update the old instances.
         update_grid(
             grid_view,
             game.gridstates.grid,
@@ -1870,7 +1858,7 @@ async def main(page: ft.Page):
     # Create settings label
     settings_label = ft.Text(
         "More Settings",
-        size=11,
+        size=12,
         text_align=ft.TextAlign.CENTER,
         weight=ft.FontWeight.W_500,
     )
@@ -1926,27 +1914,22 @@ async def main(page: ft.Page):
         """
         try:
             if game.state:
-                # Get current game state but reset progress
                 sharevals = load_game_state()
-                if sharevals is None:
-                    raise ValueError("No active game state to share.")
-                sharevals['found_words'] = {('', ())}  # Clear found words
-                sharevals['total_score'] = 0  # Reset score
-                sharevals['selected_positions'] = []  # Clear selections
-                sharevals['current_word'] = ""  # Clear current word
-                sharevals['remaining_words'] = {
-                    ('', ())}  # Clear remaining words
-                sharevals['letter_usage'] = {}  # Clear letter usage
-
-                encrypted = encrypt_data(str(sharevals), gridshare=True)
-                await page.clipboard.set(str(encrypted))
             else:
-                # Load and share saved share state
-                sharevals = load_game_state(filename=str(ASSETS_DIR / "share_state.json"))
-                if sharevals is None:
-                    raise ValueError("No saved share state available.")
-                encrypted = encrypt_data(str(sharevals), gridshare=True)
-                await page.clipboard.set(str(encrypted))
+                # Completed-board state is in writable storage, not bundled assets.
+                sharevals = load_game_state(filename="share_state.json")
+            if sharevals is None:
+                raise ValueError("No saved grid available to share.")
+            # Share a fresh board in both cases; never modify the stored progress.
+            sharevals['found_words'] = {('', ())}
+            sharevals['total_score'] = 0
+            sharevals['selected_positions'] = []
+            sharevals['current_word'] = ""
+            sharevals['remaining_words'] = {('', ())}
+            sharevals['letter_usage'] = {}
+            sharevals['wordcomplete'] = False
+            encrypted = encrypt_data(str(sharevals), gridshare=True)
+            await clipboard.set(str(encrypted))
             grid_notify = f"Grid copied to Clipboard. Paste this in to your messaging app of choice to share."
         except Exception:
             grid_notify = f"Error copying grid to Clipboard."
@@ -1985,7 +1968,7 @@ async def main(page: ft.Page):
         try:
             if not game.state:  # Only proceed if no game is currently active
                 # Get grid data from clipboard and convert to Python object
-                data = await page.clipboard.get()
+                data = await clipboard.get()
                 if data is None:
                     raise ValueError("Clipboard is empty.")
                 data = decrypt_data(data, gridshare=True)
@@ -2006,7 +1989,7 @@ async def main(page: ft.Page):
                 game.words.found_words = set()
                 if game.settings.playstyle == 0 and game.settings.test_grid == False:
                     game.dictionary_task = asyncio.create_task(
-                        create_dictionary(game.words.all_words))
+                        create_dictionary(game.words.all_words, game.dic))
 
                 # Update UI elements
                 update_display(game)
@@ -2068,12 +2051,13 @@ async def main(page: ft.Page):
     settings_icon = ft.IconButton(
         icon=ft.Icons.SETTINGS_ROUNDED,
         tooltip="Open Settings",
+        height=48, width=48,
     )
 
     # Game modes label
     play_style_label = ft.Text(
         "Game Modes",
-        size=11,
+        size=12,
         text_align=ft.TextAlign.CENTER,
         weight=ft.FontWeight.W_500,
     )
@@ -2082,12 +2066,13 @@ async def main(page: ft.Page):
     play_style_icon = ft.IconButton(
         icon=ft.Icons.AV_TIMER_ROUNDED,
         tooltip="Game Modes",
+        height=48, width=48,
     )
 
     # Share functionality label
     share_label = ft.Text(
         "Share",
-        size=11,
+        size=12,
         text_align=ft.TextAlign.CENTER,
         weight=ft.FontWeight.W_500,
     )
@@ -2096,6 +2081,7 @@ async def main(page: ft.Page):
     share_icon = ft.IconButton(
         icon=ft.Icons.IOS_SHARE,
         tooltip="Share your grid",
+        height=48, width=48,
     )
 
     # Assign share function to button
@@ -2104,7 +2090,7 @@ async def main(page: ft.Page):
     # Load functionality label
     load_label = ft.Text(
         "Load",
-        size=11,
+        size=12,
         text_align=ft.TextAlign.CENTER,
         weight=ft.FontWeight.W_500,
     )
@@ -2113,6 +2099,7 @@ async def main(page: ft.Page):
     load_icon = ft.IconButton(
         icon=ft.Icons.FILE_DOWNLOAD_SHARP,
         tooltip="Load shared grid",
+        height=48, width=48,
     )
 
     # Assign import function to button
@@ -2225,6 +2212,8 @@ async def main(page: ft.Page):
         game.state = True
 
     def update_display(game):
+        if celebration.cancel():
+            downdate_reward()
         """
         Update all UI display elements to reflect current game state.
         Updates score, found words, progress bars etc.
@@ -2236,7 +2225,7 @@ async def main(page: ft.Page):
         num_found = len(game.words.found_words)
         num_to_find = len(game.words.all_words)
         word_or_words = "words" if num_found != 1 else "word"
-        score_display.value = f"Score: {game.scores.total_score} (Found {num_found} {word_or_words})"
+        refresh_score_hud(update_bars=False)
 
         # Update found words list
         found_text = "Found words: " + ", ".join(
@@ -2245,10 +2234,7 @@ async def main(page: ft.Page):
         sync_found_words(found_text)
 
         # Calculate and update progress percentage
-        try:
-            current_percentage = round(((100/num_to_find)*num_found)/100, 2)
-        except ZeroDivisionError:
-            current_percentage = 0
+        current_percentage = score_hud_values()["fraction"]
 
         # Update progress bars
         score_visualiser.value = current_percentage
@@ -2309,7 +2295,7 @@ async def main(page: ft.Page):
                 # Initialize dictionary for classic mode
                 if game.settings.playstyle == 0 and game.settings.test_grid == False:
                     game.dictionary_task = asyncio.create_task(
-                        create_dictionary(game.words.all_words))
+                        create_dictionary(game.words.all_words, game.dic))
 
                 # Update UI state
                 game_mode_changed(None)
@@ -2451,7 +2437,7 @@ async def main(page: ft.Page):
         value=True if game.settings.plurals == True else False)
     pluralhunt_label = ft.Text(
         "Auto Find Plurals",
-        size=11,
+        size=12,
         text_align=ft.TextAlign.CENTER,
         weight=ft.FontWeight.W_500,
     )
@@ -2480,7 +2466,7 @@ async def main(page: ft.Page):
         value=True if game.settings.longest == True else False)
     longest_label = ft.Text(
         "Reveal length of longest word",
-        size=11,
+        size=12,
         text_align=ft.TextAlign.CENTER,
         weight=ft.FontWeight.W_500,
     )
@@ -2575,7 +2561,7 @@ async def main(page: ft.Page):
     )
 
     cand_submit_btn = ft.Button(
-        "Submit", on_click=validate_candidate_word)  # Button to submit entered words
+        "Submit", on_click=validate_candidate_word , height=48,)  # Button to submit entered words
 
     # Create UI elements for undefined word filtering settings
     undefined_switch = ft.Switch(
@@ -2586,7 +2572,7 @@ async def main(page: ft.Page):
     # Create label for undefined filter switch
     undefined_label = ft.Text(
         "Remove Undefined",
-        size=11,
+        size=12,
         text_align=ft.TextAlign.CENTER,
         weight=ft.FontWeight.W_500,
     )
@@ -2645,13 +2631,14 @@ async def main(page: ft.Page):
             expand=True,
         ),
         actions=[
-            ft.TextButton("Close", on_click=lambda e: close_settings_dialog()),
+            ft.TextButton("Close", on_click=lambda e: close_settings_dialog() , height=48,),
         ],
         actions_alignment=ft.MainAxisAlignment.END,
     )
 
     def open_settings_dialog(e):
         """Open the settings dialog and initialize control values"""
+        feedback.cancel()
         on_resize(None)
 
         if settings_dialog not in page.overlay:
@@ -2729,13 +2716,14 @@ async def main(page: ft.Page):
             width=int(round(game.gridstates.true_page_width*0.8, 0)), expand=True,),
         actions=[
             ft.TextButton(
-                "Close", on_click=lambda e: close_playstyle_dialog()),
+                "Close", on_click=lambda e: close_playstyle_dialog() , height=48,),
         ],
         actions_alignment=ft.MainAxisAlignment.END,
     )
 
     def open_playstyle_dialog(e):
         """Open dialog for selecting game play style"""
+        feedback.cancel()
         on_resize(None)
         if playstyle_dialog not in page.overlay:
             page.overlay.append(playstyle_dialog)
@@ -2872,7 +2860,7 @@ async def main(page: ft.Page):
         content=credit_text,
         scrollable=True,
         actions=[
-            ft.TextButton("Close", on_click=lambda e: page.pop_dialog())
+            ft.TextButton("Close", on_click=lambda e: page.pop_dialog() , height=48,)
         ],
         actions_alignment=ft.MainAxisAlignment.END,
     )
@@ -2880,7 +2868,7 @@ async def main(page: ft.Page):
     # Container with button to show credits
     credits_container = ft.Container(
         ft.Button("Show Credits", on_click=lambda e: page.show_dialog(credits_view),
-                          bgcolor=ft.Colors.TERTIARY_CONTAINER,),
+                          bgcolor=ft.Colors.TERTIARY_CONTAINER, height=48,),
     )
 
     # Helper functions for creating UI components
@@ -2891,13 +2879,14 @@ async def main(page: ft.Page):
             height=200,
             controls=[ft.Text("")],
         ),
-        border=ft.Border.all(1, ft.Colors.GREY_400),
-        border_radius=5,
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.30, ft.Colors.PURPLE_300)),
+        border_radius=12,
         height=200,
         expand=True,
-        padding=ft.Padding.only(left=3, top=3, right=3, bottom=3),
-        margin=ft.Margin.only(left=5, top=0, right=5, bottom=0),
-        width=game.gridstates.true_page_width
+        padding=ft.Padding.all(12),
+        margin=ft.Margin.symmetric(horizontal=4, vertical=4),
+        width=game.gridstates.true_page_width,
+        accent=ft.Colors.PURPLE_300,
     )
 
     # Theme Switch and Label (Light/Dark)
@@ -2920,10 +2909,13 @@ async def main(page: ft.Page):
     )
 
     # Action Buttons
-    submit_btn = ft.Button("Submit")  # Button to submit entered words
-    new_game_btn = ft.Button("New Game")  # Button to start a new game
+    submit_btn = ft.Button(
+        "Submit", height=48, bgcolor=ft.Colors.PRIMARY, color=ft.Colors.ON_PRIMARY,
+    )
+    new_game_btn = ft.Button("New Game" , height=48,)  # Button to start a new game
     show_all_btn = ft.Button(
-        "End Game"
+        "End Game",
+        height=48,
     )  # Button to end the current game and show all words
 
     # Input row
@@ -3079,10 +3071,10 @@ async def main(page: ft.Page):
             content=ft.Text(
                 "Data copied to clipboard. Paste this into a WhatsApp message  / email / etc to yourself.\n"
                 "To restore data, on your new device, copy the message, and then click the Restore from clipboard button.",
-                size=11,
+                size=12,
             ),
             actions=[
-                ft.TextButton("OK", on_click=close_dialog)
+                ft.TextButton("OK", on_click=close_dialog , height=48,)
             ],
         )
 
@@ -3106,7 +3098,7 @@ async def main(page: ft.Page):
             # Convert to JSON and encrypt
             json_str = json.dumps(combined_data, indent=2, ensure_ascii=False)
             encrypted = encrypt_data(json_str)
-            await page.clipboard.set(encrypted)
+            await clipboard.set(encrypted)
 
         except Exception as e:
             # Show error dialog if backup fails
@@ -3114,9 +3106,9 @@ async def main(page: ft.Page):
                 modal=True,
                 title=ft.Text("Error"),
                 content=ft.Text(f"Error: {e}",
-                                size=11,),
+                                size=12,),
                 actions=[
-                    ft.TextButton("OK", on_click=close_dialog)
+                    ft.TextButton("OK", on_click=close_dialog , height=48,)
                 ],
             )
 
@@ -3141,7 +3133,7 @@ async def main(page: ft.Page):
                 raise ValueError("Settings path is unavailable.")
 
             # Get encrypted data from clipboard and decrypt
-            encrypted = await page.clipboard.get()
+            encrypted = await clipboard.get()
             if encrypted is None:
                 raise ValueError("Clipboard is empty.")
             decrypted = decrypt_data(encrypted)
@@ -3166,9 +3158,9 @@ async def main(page: ft.Page):
                 modal=True,
                 title=ft.Text("Success"),
                 content=ft.Text(f"Data restored successfully. Please restart the app to apply changes.",
-                                size=11,),
+                                size=12,),
                 actions=[
-                    ft.TextButton("OK", on_click=close_dialog)
+                    ft.TextButton("OK", on_click=close_dialog , height=48,)
                 ],
             )
 
@@ -3178,9 +3170,9 @@ async def main(page: ft.Page):
                 modal=True,
                 title=ft.Text("Error"),
                 content=ft.Text(f"Error: {e}",
-                                size=11,),
+                                size=12,),
                 actions=[
-                    ft.TextButton("OK", on_click=close_dialog)
+                    ft.TextButton("OK", on_click=close_dialog , height=48,)
                 ],
             )
 
@@ -3193,9 +3185,9 @@ async def main(page: ft.Page):
     back_up_restore_container = ft.Container(
         content=ft.Row([
             ft.Button(
-                "Backup", on_click=lambda e: page.run_task(backup_game_state)),
+                "Backup", on_click=lambda e: page.run_task(backup_game_state) , height=48,),
             ft.Button(
-                "Restore", on_click=lambda e: page.run_task(restore_game_state)),
+                "Restore", on_click=lambda e: page.run_task(restore_game_state) , height=48,),
         ], spacing=10, alignment=ft.MainAxisAlignment.CENTER, wrap=True),
         padding=ft.Padding.only(left=5, top=0, right=5, bottom=75), margin=2
     )
@@ -3235,7 +3227,7 @@ async def main(page: ft.Page):
                 ft.Divider(),
                 game_modes_container,  # Game mode selection
                 ft.Divider(),
-                ft.Text("Transfer Everything", size=11,
+                ft.Text("Transfer Everything", size=12,
                         font_family="headersfont"),
                 back_up_restore_container,  # Backup/restore functionality
             ],
@@ -3263,11 +3255,13 @@ async def main(page: ft.Page):
     # Toggle button for help/hints functionality
     toggle_button2 = ft.IconButton(
         icon=ft.Icons.QUESTION_MARK,
+        width=48, height=48, tooltip="Game Play Guide",
     )
 
     # Toggle button for sidebar visibility
     toggle_button = ft.IconButton(
         icon=ft.Icons.CLOSE if sidebar.visible else ft.Icons.MENU,
+        width=48, height=48, tooltip="Settings",
     )
 
     def undo_selection(e):
@@ -3528,14 +3522,20 @@ async def main(page: ft.Page):
         height=full_grid_height,
     )
 
+    thermometer_target = ft.Container(
+        content=progress_stack, on_click=cycle_thermometer,
+        tooltip="Tap thermometer: big-word threshold, longest length, longest-word count",
+    )
+
     # Main container combining grid and progress display
     grid_container = ft.Container(
         content=ft.Row(
             controls=[
                 grid_view,  # Game grid
-                progress_stack,  # Progress indicators
+                thermometer_target,  # Same meter; taps reveal existing board facts
             ],
-            alignment=ft.MainAxisAlignment.CENTER
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.START,
         ),
         padding=ft.Padding.only(right=15),
         width=game.gridstates.true_page_width,
@@ -3644,7 +3644,8 @@ async def main(page: ft.Page):
         icon_color=ft.Colors.SECONDARY,
         bgcolor=ft.Colors.PRIMARY_CONTAINER,
         icon_size=20,
-        scale=0.7,
+        width=48, height=48,
+        tooltip="Show or hide game controls",
         style=ft.ButtonStyle(
             padding=10,
         )
@@ -3656,7 +3657,8 @@ async def main(page: ft.Page):
         icon_color=ft.Colors.SECONDARY,
         bgcolor=ft.Colors.PRIMARY_CONTAINER,
         icon_size=20,
-        scale=0.7,
+        width=48, height=48,
+        tooltip="Leaderboard",
         on_click=lambda e: toggle_scores_pagelet(e),
         style=ft.ButtonStyle(
             padding=10,
@@ -3678,7 +3680,7 @@ async def main(page: ft.Page):
     # Container for control expansion message
     buttonmessagecontainer = ft.Container(
         width=game.gridstates.true_page_width*0.88,
-        height=40,
+        height=48,
         expand=True,
         content=game_buttons_message,
         alignment=ft.Alignment.CENTER,
@@ -3701,7 +3703,7 @@ async def main(page: ft.Page):
                 # Expand/collapse button layer
                 ft.Container(
                     padding=ft.Padding.only(left=10),
-                    width=50,
+                    width=58,
                     content=expand_icon,
                     alignment=ft.Alignment.CENTER_LEFT,
                 ),
@@ -3709,7 +3711,7 @@ async def main(page: ft.Page):
                 # Leaderboard button layer
                 ft.Container(
                     padding=ft.Padding.only(right=10),
-                    width=50,
+                    width=58,
                     content=leaderboard_icon,
                     alignment=ft.Alignment.CENTER_RIGHT,
                     right=0,
@@ -3721,20 +3723,21 @@ async def main(page: ft.Page):
     # Create duplicate containers for landscape mode
     landscape_panel_width = (page.width or game.gridstates.true_page_width) - game.gridstates.true_page_width
 
-    duplicate_found_words_container = ft.Container(
+    duplicate_found_words_container = create_container(
         content=ft.Column(
             # Initialize with the found words title
-            controls=[found_words_display2],
+            controls=[ft.Text("Found words · 0", size=14, font_family="headersfont"), found_words_display2],
             scroll=ft.ScrollMode.AUTO,  # Enable scrolling if content exceeds container height
             spacing=6,  # Space between elements in the column
             width=landscape_panel_width,
             expand=True,  # Allow the container to expand vertically
         ),
         height=container_height,  # Fixed height based on screen size
-        border=ft.Border.all(1, ft.Colors.GREY_400),  # Set border properties
-        border_radius=3,  # Rounded corners for the container
-        padding=ft.Padding.only(left=8, top=4, right=8, bottom=0),  # Padding inside the container
-        margin=ft.Margin.only(left=3, top=3, right=3, bottom=3),  # Margin above the container
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.30, ft.Colors.BLUE_300)),  # Set border properties
+        border_radius=12,  # Rounded corners for the container
+        padding=ft.Padding.all(12),  # Padding inside the container
+        margin=ft.Margin.symmetric(horizontal=4, vertical=4),  # Margin above the container
+        accent=ft.Colors.BLUE_300,
     )
 
     duplicate_word_list = create_container(
@@ -3743,11 +3746,12 @@ async def main(page: ft.Page):
             height=int(round(game.gridstates.true_page_height * 0.65, 0)),
             controls=[ft.Text("")], expand=True
         ),
-        border=ft.Border.all(1, ft.Colors.GREY_400),
-        border_radius=5,
-        padding=ft.Padding.only(bottom=85, right=10, left=5),
-        margin=ft.Margin.only(left=5, top=5, right=5, bottom=5),
-        width=landscape_panel_width
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.30, ft.Colors.PURPLE_300)),
+        border_radius=12,
+        padding=ft.Padding.all(12),
+        margin=ft.Margin.symmetric(horizontal=4, vertical=4),
+        width=landscape_panel_width,
+        accent=ft.Colors.PURPLE_300,
     )
 
     # Create a container for the duplicate content
@@ -3764,12 +3768,15 @@ async def main(page: ft.Page):
     # --- Landscape/portrait sync helpers ---
     def sync_found_words(text):
         """Update both portrait and landscape found words displays."""
-        found_words_display.value = text
-        found_words_display2.value = text
-        if isinstance(found_words_container.content, ft.Column):
-            found_words_container.content.controls[0] = found_words_display
-        if isinstance(duplicate_found_words_container.content, ft.Column):
-            duplicate_found_words_container.content.controls[0] = found_words_display2
+        body = text.removeprefix("Found words:").strip() or "No words found yet."
+        found_words_display.value = body
+        found_words_display2.value = body
+        heading = f"Found words · {len(game.words.found_words)}"
+        for panel, display in ((found_words_container, found_words_display),
+                               (duplicate_found_words_container, found_words_display2)):
+            if isinstance(panel.content, ft.Column):
+                panel.content.controls[0].value = heading
+                panel.content.controls[1] = display
 
     def _portrait_wl_width():
         return int(round(game.gridstates.true_page_width * 0.98, 0))
@@ -3784,15 +3791,18 @@ async def main(page: ft.Page):
         make_controls(is_landscape) is called twice to produce independent
         control trees (Flet controls can only have one parent).
         """
+        word_list.visible = not ((page.width or 0) > (page.height or 1))
+        duplicate_word_list.visible = True
+        layout_play_panels()
         word_list.content = ft.Column(
-            controls=make_controls(False),
+            controls=[ft.Text("This board", size=14, font_family="headersfont"), *make_controls(False)],
             scroll=ft.ScrollMode.AUTO,
             width=_portrait_wl_width(),
             expand=True,
             **column_kwargs,
         )
         duplicate_word_list.content = ft.Column(
-            controls=make_controls(True),
+            controls=[ft.Text("This board", size=14, font_family="headersfont"), *make_controls(True)],
             scroll=ft.ScrollMode.AUTO,
             width=_landscape_wl_width(),
             expand=True,
@@ -3839,6 +3849,48 @@ async def main(page: ft.Page):
         expand=True,
     )
 
+    portrait_controls = list(main_content.content.controls)
+    landscape_controls = list(right_stuff.content.controls)
+
+    celebration = BoardCelebration(page)
+    def show_feedback_points(value):
+        score_hud_state["feedback_points"] = value
+        refresh_score_hud()
+
+    def reconcile_feedback_points():
+        score_hud_state.pop("feedback_points", None)
+        refresh_score_hud()
+
+    def publish_feedback(*, board=False, score=False):
+        # Full-page traversal is too expensive for individual sprite waypoints.
+        targets = [feedback.layer]
+        if board:
+            targets.append(grid_view)
+        if score:
+            targets.append(score_stack)
+        page.update(*targets)
+
+    feedback = WordFeedback(
+        page, publish=publish_feedback,
+        enabled=lambda: game.state and game.settings.playstyle == 0 and game.settings.do_animations
+                        and not sidebar.visible and not scores_pagelet.visible,
+        render=lambda highlighted, usage, instant, duration: update_grid(
+            grid_view, game.gridstates.grid, game.gridstates.dice_grid,
+            highlighted_positions=highlighted,
+            selected_positions=game.gridstates.selected_positions,
+            usage_override=usage, instant=instant, transition_ms=duration, feedback_frame=True,
+            defer_update=True),
+        show_points=show_feedback_points, reconcile=reconcile_feedback_points,
+        tile_width=lambda: int(round(game.gridstates.letter_tile_dims[0] / 16)
+                               * game.gridstates.letter_tile_dims[1]),
+        padding_top=lambda: 24 if game.settings.playstyle == 0 else 0)
+    grid_view.data = {"feedback": feedback}
+    for name, control in (("header", portrait_controls[0]), ("score", score_stack),
+                          ("controls", portrait_controls[2]), ("grid_container", grid_container),
+                          ("grid", grid_view)):
+        control.on_size_change = feedback.measure(name)
+    page.on_disconnect = lambda e: (feedback.cancel(refresh=False), celebration.cancel(refresh=False))
+
     # Add main UI components to page
     page.add(
         ft.SafeArea(
@@ -3858,10 +3910,13 @@ async def main(page: ft.Page):
                             reward_stack,  # Reward animations
                         ],
                         alignment=ft.MainAxisAlignment.START,
-                    )
+                    ),
+                    feedback.layer,
+                    celebration.layer,
                 ],
                 expand=True,
-            )
+            ),
+            expand=True,
         )
     )
 
@@ -4148,7 +4203,7 @@ async def main(page: ft.Page):
 
         return new_alt_paths
 
-    def create_letter_tile(letter, dice_num=None, highlighted=False, selected=False, alternative=False, i=None, j=None, path=None, highlighted_start=None, pinkbubbles=False, valid_next=None, bigarrows=False, opacity_level: float = 1.0, is_cursor=False, cursor_valid=False):
+    def create_letter_tile(letter, dice_num=None, highlighted=False, selected=False, alternative=False, i=None, j=None, path=None, highlighted_start=None, pinkbubbles=False, valid_next=None, bigarrows=False, opacity_level: float = 1.0, is_cursor=False, cursor_valid=False, usage_override=None, instant=False, transition_ms=120):
         """  
         Create a clickable letter tile with directional indicators for highlighted words.  
         """
@@ -4184,7 +4239,7 @@ async def main(page: ft.Page):
         # Get position counts
         # new_position_counts = game.count_remaining_uses()
         # new_uses_remaining = new_position_counts.get((i, j), 0)
-        times_used = game.words.letter_usage.get((i, j), 0)
+        times_used = (usage_override if usage_override is not None else game.words.letter_usage).get((i, j), 0)
         # (f"Letter: {letter}. Times used: {times_used}, uses remaining: {new_uses_remaining}")
 
         letter = letter.upper()
@@ -4228,11 +4283,12 @@ async def main(page: ft.Page):
         # Create the main letter text
         letter_text = ft.Text(
             letter,
-            size=int(round(tile_dim_ph / 30, 0)),
+            size=int(round(tile_dim_ph / 30, 0)) * (1 + 0.40 * times_used / (times_used + 6)),
             color=ft.Colors.ON_INVERSE_SURFACE if is_dead and game.settings.dead_reveal else (
                 ft.Colors.WHITE if page.theme_mode == ft.ThemeMode.DARK else ft.Colors.BLACK),
             weight=ft.FontWeight.BOLD,
             font_family="dicefont",
+            no_wrap=True,
         )
 
         # Create the dice number text
@@ -4240,7 +4296,7 @@ async def main(page: ft.Page):
             str(dice_num) if dice_num is not None else "",
             size=int(round(tile_dim_ph / 80, 0)),
             color=ft.Colors.ON_INVERSE_SURFACE if is_dead and game.settings.dead_reveal else ft.Colors.ON_SURFACE_VARIANT,
-            opacity=0.4,
+            opacity=0.75,
             weight=ft.FontWeight.NORMAL,
         )
 
@@ -4255,7 +4311,7 @@ async def main(page: ft.Page):
                     DIRECTION_ARROWS.get(direction, ""),
                     size=int(round(tile_dim_ph / 14, 0)),
                     # color=ft.Colors.ON_SECONDARY_CONTAINER if selected else ft.Colors.ON_SECONDARY,
-                    color=ft.Colors.WHITE70,
+                    color=ft.Colors.with_opacity(0.7, ft.Colors.WHITE),
                     weight=ft.FontWeight.BOLD,
                     font_family="arrows_font",
                     opacity=0.2 if page.theme_mode == ft.ThemeMode.DARK else 0.4,
@@ -4319,9 +4375,9 @@ async def main(page: ft.Page):
                 padding=1,
                 expand=True,
                 scale=ft.Scale(
-                    scale=0.5) if game.settings.do_animations and not bigarrows else ft.Scale(scale=1),
+                    scale=0.5) if (game.settings.do_animations and game.settings.playstyle == 0 and not instant) and not bigarrows else ft.Scale(scale=1),
                 animate_scale=ft.Animation(
-                    900, ft.AnimationCurve.ELASTIC_IN) if game.settings.do_animations else None,
+                    900, ft.AnimationCurve.ELASTIC_IN) if (game.settings.do_animations and game.settings.playstyle == 0 and not instant) else None,
             )
             # Store the container with a unique ID based on grid position
             container_id = tile_animations.get_arrow_container_id(i, j)
@@ -4334,9 +4390,9 @@ async def main(page: ft.Page):
                 alignment=ft.Alignment.TOP_LEFT,  # Position the marker in the top-left corner
                 padding=ft.Padding.only(left=2, top=2),
                 scale=ft.Scale(
-                    scale=0.5) if game.settings.do_animations and not bigarrows and highlighted_start is None else ft.Scale(scale=1),
+                    scale=0.5) if (game.settings.do_animations and game.settings.playstyle == 0 and not instant) and not bigarrows and highlighted_start is None else ft.Scale(scale=1),
                 animate_scale=ft.Animation(
-                    900, ft.AnimationCurve.BOUNCE_OUT)if game.settings.do_animations else None,
+                    900, ft.AnimationCurve.BOUNCE_OUT)if (game.settings.do_animations and game.settings.playstyle == 0 and not instant) else None,
             )
             content_stack_controls.append(
                 tile_animations.first_letter_container)
@@ -4348,9 +4404,9 @@ async def main(page: ft.Page):
                 alignment=ft.Alignment.BOTTOM_RIGHT,
                 padding=ft.Padding.only(right=2, top=2),
                 scale=ft.Scale(
-                    scale=0.5) if game.settings.do_animations and not bigarrows else ft.Scale(scale=1),
+                    scale=0.5) if (game.settings.do_animations and game.settings.playstyle == 0 and not instant) and not bigarrows else ft.Scale(scale=1),
                 animate_scale=ft.Animation(
-                    900, ft.AnimationCurve.BOUNCE_OUT) if game.settings.do_animations else None,
+                    900, ft.AnimationCurve.BOUNCE_OUT) if (game.settings.do_animations and game.settings.playstyle == 0 and not instant) else None,
             )
             content_stack_controls.append(tile_animations.end_marker_container)
 
@@ -4388,6 +4444,8 @@ async def main(page: ft.Page):
         def tile_clicked(e):
             """Handle tile click events"""
             valid_next = []
+            presentation = (grid_view.data or {}).get("feedback")
+            interrupted_feedback = bool(presentation and presentation.active)
             notifier(wipe=True)
             if game.state:  # Only process clicks if game is active
                 if i is None or j is None:
@@ -4402,7 +4460,7 @@ async def main(page: ft.Page):
                     game.gridstates.altpos = []  # Clear alternative paths
                     # Reset grid display
                     update_grid(grid_view, grid,
-                                game.gridstates.dice_grid)
+                                game.gridstates.dice_grid, instant=interrupted_feedback)
                     game.words.wordcomplete = False
 
                 valid_next = [(pos, direction) for pos, direction in get_adjacent_positions(i, j)
@@ -4443,7 +4501,7 @@ async def main(page: ft.Page):
                     update_grid(grid_view, game.gridstates.grid, game.gridstates.dice_grid,
                                 highlighted_positions=set(),
                                 selected_positions=game.gridstates.selected_positions,
-                                valid_next=valid_next)
+                                valid_next=valid_next, instant=interrupted_feedback)
                     page.update()
                 else:
                     if game.gridstates.selected_positions[-1] == (i, j):
@@ -4507,6 +4565,11 @@ async def main(page: ft.Page):
                 ft.Colors.GREY_400
             ),
             on_click=tile_clicked,
+            # Zero disables new tweens. update_grid also replaces a previously
+            # animated native tile to abandon an already-running interpolation.
+            animate=ft.Animation(transition_ms, ft.AnimationCurve.EASE_OUT)
+                    if (game.settings.do_animations and game.settings.playstyle == 0 and not instant)
+                    else ft.Animation(0),
         )
 
         return tile
@@ -4533,56 +4596,92 @@ async def main(page: ft.Page):
         winning2.update()
         winning.update()
 
-    def update_grid(grid_view, game_grid, dice_grid=None, highlighted_positions=None, selected_positions=None, path=None, highlighted_start=None, pinkbubbles=False, valid_next=None, bigarrows=False, opacity_level: float = 1.0, cursor_position=None):
-        """Update the visual grid display with directional indicators."""
-
-        alternative_positions = set()
-        if game.gridstates.altpos:
-            for alt_path in game.gridstates.altpos:
-                if alt_path:  # Make sure path exists
-                    # alternative_positions.add(alt_path[-1])  # Add last position of each path
-                    alternative_positions.update(alt_path)
-
-        # Precompute which positions the cursor can validly move to
-        cursor_valid_set: set = set()
+    def update_grid(grid_view, game_grid, dice_grid=None, highlighted_positions=None, selected_positions=None, path=None, highlighted_start=None, pinkbubbles=False, valid_next=None, bigarrows=False, opacity_level: float = 1.0, cursor_position=None, usage_override=None, instant=False, transition_ms=120, feedback_frame=False, defer_update=False):
+        """Retain tile/row identity and rebuild only changed tile contents."""
+        # Marker references describe this draw only, not content replaced by it.
+        tile_animations.arrow_containers.clear()
+        tile_animations.first_letter_container = None
+        tile_animations.end_marker_container = None
+        if not game_grid:
+            return
+        cache = grid_view.data if isinstance(grid_view.data, dict) else {}
+        feedback = cache.get("feedback")
+        if feedback and feedback.active and not feedback_frame:
+            feedback.cancel(refresh=False)
+            instant = True
+        alternative_positions = {pos for alt in game.gridstates.altpos for pos in alt}
+        selected_set = set(selected_positions or [])
+        highlighted_set = set(highlighted_positions or [])
+        next_directions = dict(valid_next or [])
+        cursor_valid_set = set()
         if cursor_position is not None:
-            if not (selected_positions or []):
+            if not selected_positions:
                 cursor_valid_set = {(r, c) for r in range(4) for c in range(4)}
             else:
-                last = (selected_positions or [])[-1]
-                cursor_valid_set = {
-                    pos for pos, _ in get_adjacent_positions(last[0], last[1])
-                    if pos not in (selected_positions or [])
-                }
-
-        grid_view.controls = [
-            ft.Row(
-                controls=[
-                    create_letter_tile(
-                        letter,
-                        dice_grid[i][j] if dice_grid else None,
-                        highlighted=(i, j) in (highlighted_positions or set()),
-                        selected=(i, j) in (selected_positions or []),
-                        alternative=(i, j) in alternative_positions,
-                        i=i,  # Pass grid indices
-                        j=j,
-                        path=path,  # Pass the path for directional arrows etc
-                        highlighted_start=highlighted_start,    # Pass the path for highlight start hint
-                        pinkbubbles=pinkbubbles,
-                        valid_next=valid_next,
-                        bigarrows=bigarrows,
-                        opacity_level=opacity_level,
-                        is_cursor=cursor_position == (i, j),
-                        cursor_valid=cursor_position == (i, j) and (i, j) in cursor_valid_set,
-                    )
-                    for j, letter in enumerate(row)
-                ],
-                spacing=5,
-                alignment=ft.MainAxisAlignment.CENTER,
-            )
-            for i, row in enumerate(game_grid)
-        ]
-        page.update()
+                last = selected_positions[-1]
+                cursor_valid_set = {pos for pos, _ in get_adjacent_positions(*last)
+                                    if pos not in selected_set}
+        settings = game.settings
+        shared_style = (page.theme_mode, tuple(game.gridstates.letter_tile_dims),
+                        settings.dead_reveal, settings.searchlight_divisor,
+                        settings.show_dice_nums, settings.show_score_bubbles,
+                        settings.show_alt_paths, settings.do_animations, settings.playstyle, instant, transition_ms)
+        cache = grid_view.data if isinstance(grid_view.data, dict) else {}
+        previous = cache.get("tiles", {})
+        current = {}
+        rows = []
+        for i, row in enumerate(game_grid):
+            controls = []
+            for j, letter in enumerate(row):
+                pos = (i, j)
+                dice_num = dice_grid[i][j] if dice_grid else None
+                signature = (shared_style, letter, dice_num, pos in highlighted_set,
+                             pos in selected_set, pos in alternative_positions,
+                             tuple(path or []), pos == highlighted_start, pinkbubbles,
+                             next_directions.get(pos), bigarrows, opacity_level,
+                             cursor_position == pos, pos in cursor_valid_set,
+                             pos in game.words.dead_positions,
+                             (usage_override if usage_override is not None else game.words.letter_usage).get(pos, 0),
+                             game.words.position_counts.get(pos, 0))
+                old_signature, tile = previous.get(pos, (None, None))
+                # Animated path controls register fresh marker references on each frame.
+                if signature != old_signature or path or highlighted_start is not None:
+                    new_tile = create_letter_tile(
+                        letter, dice_num, highlighted=pos in highlighted_set,
+                        selected=pos in selected_set, alternative=pos in alternative_positions,
+                        i=i, j=j, path=path, highlighted_start=highlighted_start,
+                        pinkbubbles=pinkbubbles, valid_next=valid_next, bigarrows=bigarrows,
+                        opacity_level=opacity_level, is_cursor=cursor_position == pos,
+                        cursor_valid=pos in cursor_valid_set, usage_override=usage_override,
+                        instant=instant, transition_ms=transition_ms)
+                    stop_native_tween = (tile is not None
+                                         and new_tile.animate.duration == 0
+                                         and getattr(tile.animate, "duration", 0) > 0)
+                    if tile is None or stop_native_tween:
+                        # A running implicit tween can keep its old interpolation
+                        # when only duration changes and its colour target is the
+                        # same. A fresh native control starts at the final fill.
+                        tile = new_tile
+                    else:
+                        # Keep normal native identity so intended transitions run.
+                        for attr in ("content", "gradient", "bgcolor", "opacity", "border_radius",
+                                     "width", "height", "border", "animate", "on_click"):
+                            setattr(tile, attr, getattr(new_tile, attr))
+                current[pos] = (signature, tile)
+                controls.append(tile)
+            if i < len(grid_view.controls) and isinstance(grid_view.controls[i], ft.Row):
+                row_control = grid_view.controls[i]
+                if len(row_control.controls) != len(controls) or any(a is not b for a, b in zip(row_control.controls, controls)):
+                    row_control.controls = controls
+            else:
+                row_control = ft.Row(controls=controls, spacing=5, alignment=ft.MainAxisAlignment.CENTER)
+            rows.append(row_control)
+        if len(grid_view.controls) != len(rows) or any(a is not b for a, b in zip(grid_view.controls, rows)):
+            grid_view.controls = rows
+        cache["tiles"] = current
+        grid_view.data = cache
+        if not defer_update:
+            page.update()
 
     # ── Controller / gamepad helpers ─────────────────────────────────────────
 
@@ -4776,44 +4875,6 @@ async def main(page: ft.Page):
 
     # ── End controller helpers ───────────────────────────────────────────────
 
-    async def trigger_animations():
-        """Trigger scale animations for containers."""
-        try:
-            if not game.settings.do_animations:
-                return  # Exit if animations are disabled
-
-            containers = [
-                container for container in tile_animations.arrow_containers.values()
-                if container and container.page  # Only include containers that are on the page
-            ] + [
-                container for container in [tile_animations.first_letter_container, tile_animations.end_marker_container]
-                if container and container.page  # Only include containers that are on the page
-            ]
-
-            if not containers:  # If no valid containers, exit
-                return
-
-            # Perform the animation sequence
-            # Start from 0.5 since that's our initial scale
-            scale_sequence = [0.5, 1]
-            for scale in scale_sequence:
-                for container in containers:
-                    container.scale = scale
-                page.update()
-
-            await asyncio.sleep(0.35)
-
-            # Update opacity for arrow containers
-            for container in tile_animations.arrow_containers.values():
-                if container and container.page:
-                    container.opacity = 0.65
-
-            # Clear the arrow containers after animation
-            tile_animations.arrow_containers.clear()
-            page.update()
-
-        except (AttributeError, RuntimeError):
-            pass
 
     def update_progress_markers(total_height, num_divisions):
         if num_divisions <= 1:
@@ -4892,14 +4953,9 @@ async def main(page: ft.Page):
 
         hint_visualiser.value = HINT_THRESHOLD / \
             100 if game.settings.playstyle == 0 and game.settings.test_grid == False else 1
+        refresh_score_hud(update_bars=do_proc)
+        refresh_thermometer()
         if do_proc:
-            num_found = len(game.words.found_words)
-            try:
-                perc = round(((100/num_to_find)*num_found)/100, 2)
-            except ZeroDivisionError:
-                perc = 0
-            score_visualiser.value = perc
-            score_under.value = perc
             page.update()
 
         return big_found
@@ -4930,36 +4986,18 @@ async def main(page: ft.Page):
                 deliver_medals()
             submit_medals_to_leaderboard(manager)
 
-    async def smooth_progress(progress_bar, start_val: float, end_val: float, step: float = 0.001, delay_ms: int = 25):
-        """
-        Smoothly updates a progress bar from start_val to end_val
+    async def smooth_progress(progress_bar, start_val: float, end_val: float):
+        """Bound feedback to 120ms; animation-off and timed modes update immediately."""
+        steps = 4 if (game.settings.do_animations and game.settings.playstyle == 0
+                      and start_val != end_val) else 1
+        for index in range(1, steps + 1):
+            progress_bar.value = (end_val if index == steps else
+                                  start_val + (end_val - start_val) * index / steps)
+            progress_bar.update()
+            if index < steps:
+                await asyncio.sleep(0.04)
 
-        Args:
-            progress_bar: Flet ProgressBar control
-            start_val: Starting value (between 0 and 1)
-            end_val: Ending value (between 0 and 1)
-            step: Increment step (default 0.001)
-            delay_ms: Delay between updates in milliseconds (default 25ms)
-        """
-        current = start_val
-        if not game.settings.do_animations or game.settings.playstyle != 0:
-            delay_ms = 1
-
-        # Determine if we're increasing or decreasing
-        increment = step if end_val > start_val else -step
-
-        while abs(current - end_val) > step:
-            current += increment
-            if current > 0:
-                progress_bar.value = current
-                progress_bar.update()
-                await asyncio.sleep(delay_ms / 1000)
-
-        # Ensure we hit the exact end value
-        progress_bar.value = end_val
-        progress_bar.update()
-
-    async def check_word(e, passedword=None):
+    async def check_word(e, passedword=None, _feedback_jobs=None):
         """
         Check if the entered word is valid and update the game state accordingly.
 
@@ -4968,8 +5006,10 @@ async def main(page: ft.Page):
 
         This function verifies the word against the game's word list, updates the score, and provides feedback to the user.
         """
+        feedback_jobs = [] if _feedback_jobs is None else _feedback_jobs
         big_word_progress_updater()
-        await hint_now_check()
+        if game.settings.playstyle == 0:
+            await hint_now_check()
         on_resize(None)
         notifier()
 
@@ -5032,6 +5072,12 @@ async def main(page: ft.Page):
                 # Then check if it's a valid word in the grid
                 for found_word, path in game.words.all_words:
                     if word == found_word:  # Remove the second condition as we already checked for duplicates
+                        before_usage = dict(game.words.letter_usage)
+                        before_points = game.scores.total_score
+                        # Pin presentation before any committed-total HUD refresh.
+                        # Automatic plurals share the first word's pending baseline.
+                        if not feedback_jobs:
+                            feedback.prepare(before_points)
                         score_add = len(word)  # Score is based on word length
                         # Add the word and its path to found words
                         game.words.found_words.add((found_word, path))
@@ -5054,23 +5100,8 @@ async def main(page: ft.Page):
                         num_to_find = len(game.words.all_words)
                         num_found = len(game.words.found_words)
 
-                        try:
-                            perc = round(((100/num_to_find)*num_found)/100, 2)
-                            lastperc = perc - 0.01
-                        except ZeroDivisionError:
-                            perc = 0
-                            lastperc = 0
-
-                        # Colour the bubbles
-                        update_grid(grid_view, game.gridstates.grid, game.gridstates.dice_grid,
-                                    selected_positions=game.gridstates.selected_positions,
-                                    pinkbubbles=True)
-                        page.update()
-
-                        # Move highlight bar
-                        await smooth_progress(score_under, lastperc, perc)
-                        if game.settings.do_animations and game.settings.playstyle == 0:
-                            await asyncio.sleep(0.15)
+                        perc = score_hud_values()["fraction"]
+                        lastperc = score_visualiser.value or 0
 
                         big_found = big_word_progress_updater()
                         max_length = max(len(word)
@@ -5087,14 +5118,15 @@ async def main(page: ft.Page):
                             message_display.color = ft.Colors.GREEN
                             bigalert = ""
                         word_or_words = "words" if num_found != 1 else "word"
-                        score_display.value = f"Score: {game.scores.total_score} (Found {num_found} {
-                            word_or_words})"
+                        refresh_score_hud(update_bars=False)
                         # CHECK IF ALL WORDS ARE FOUND AND END THE GAME IF SO
                         if num_found == num_to_find:
+                            # Completion uses its own fanfare, not ordinary word feedback.
+                            feedback.cancel(refresh=False)
                             message_display.value = f"Found word: {word.replace(
                                 '*', 'qu')} (+{score_add} points). Game Over! You found all {num_to_find} words! {bigalert}"
                             champion = True
-                            submit_score_to_leaderboard(game, manager, force=True)
+                            await sync_scores(force=True)
                             add_medal()
                             # add score to medals in settings
                         else:
@@ -5111,56 +5143,17 @@ async def main(page: ft.Page):
                             (i, j) for i, j, _, _ in game.words.dead_letter_set}
                         # Save the game state after a word is successfully found
                         save_game_state(game)
-                        submit_score_to_leaderboard(game, manager)
-                        # Highlight the path of the found word on the grid
-
-                        update_grid(
-                            grid_view,
-                            game.gridstates.grid,
-                            game.gridstates.dice_grid,
-                            highlighted_positions=set(path),
-                            path=path,
-                            pinkbubbles=True,
-
-                        )
+                        if num_found % 15 == 0 and not champion:
+                            # Capture the checkpoint now; the worker may run after another word.
+                            page.run_task(sync_scores, True)
                         validword = True
                         if game.settings.playstyle == 2:
                             add_time_to_rush_timer(len(word))
-
-                        if game.settings.do_animations and game.settings.playstyle == 0:
-                            await asyncio.sleep(0.15)
-
-                        if game.settings.do_animations and game.settings.playstyle == 0:
-                            await trigger_animations()
-                            page.update()
-                            await asyncio.sleep(0.05)
-
-                        # Move highlight bar
-                        await smooth_progress(score_visualiser, lastperc, perc)
-
-                        if game.settings.do_animations and game.settings.playstyle == 0:
-                            await asyncio.sleep(0.15)
-                            update_grid(
-                                grid_view,
-                                game.gridstates.grid,
-                                game.gridstates.dice_grid,
-                                highlighted_positions=set(path),
-                                path=path,
-                                pinkbubbles=False,
-                                bigarrows=True,)
-                            await asyncio.sleep(0.15)
-
-                        update_grid(
-                            grid_view,
-                            game.gridstates.grid,
-                            game.gridstates.dice_grid,
-                            highlighted_positions=set(path),
-                            path=path,
-                            pinkbubbles=False,
-                            bigarrows=True,
-                            opacity_level=0.25
-
-                        )
+                        feedback_jobs.append(AcceptedWord(
+                            found_word, tuple(path), before_usage, before_points, score_add))
+                        # Timed/animation-off play never leaves accepted-word traces behind.
+                        update_grid(grid_view, game.gridstates.grid,
+                                    game.gridstates.dice_grid, instant=True)
 
                         break  # Exit the inner loop since the word is found
                 else:
@@ -5193,7 +5186,10 @@ async def main(page: ft.Page):
                 update_grid(grid_view, game.gridstates.grid,
                             game.gridstates.dice_grid)
 
-            word_input.value = ""  # Clear the input field
+            word_input.value = ""  # Input is released before presentation starts.
+            game.words.current_word = ""
+            game.gridstates.selected_positions = []
+            game.gridstates.altpos = []
             if focus_switch.value:
                 page.run_task(word_input.focus)  # Auto-focus the input field if enabled
 
@@ -5201,12 +5197,16 @@ async def main(page: ft.Page):
             show_snack(page, message_display.value, bgcolor=message_display.color)
             message_display.value = ""
             game.words.wordcomplete = True
+            refresh_score_hud()  # Reconcile a metric changed during asynchronous submission.
 
             if champion:
                 # END OF GAME CONGRATULATIONS REWARD
                 page.update()
-                update_reward()
-                await asyncio.sleep(2.5)
+                completed = await celebration.play(
+                    len(game.words.all_words), game.scores.total_score,
+                    animations=game.settings.do_animations and game.settings.playstyle == 0)
+                if not completed:
+                    return
                 downdate_reward()
                 await show_all_words(None)
 
@@ -5214,11 +5214,14 @@ async def main(page: ft.Page):
                 for found_word, path in game.words.all_words:
                     if word1+"s" == found_word:
                         if any(word1+"s" == found_word for found_word, _ in game.words.found_words):
-                            on_input_change(e)
-                            return
-                        await check_word(None, passedword=word1+"s")
-            on_input_change(e)
+                            # An already-found plural must not skip this accepted word's feedback.
+                            break
+                        await check_word(None, passedword=word1+"s", _feedback_jobs=feedback_jobs)
+            # This is submission-owned cleanup, not new player input.
+            on_input_change(e, preserve_feedback=bool(feedback_jobs) and not champion)
             game.gridstates.selected_positions = []
+            if passedword is None and feedback_jobs and not champion:
+                feedback.start(feedback_jobs)
 
     def is_adjacent(pos1, pos2):
         """Check if two positions are adjacent (including diagonally)"""
@@ -5254,36 +5257,12 @@ async def main(page: ft.Page):
             game_mode_switch.value = settings["show_max_score"]
             page.update()
         if game.settings.playstyle == 0:
-            if (
-                isinstance(word_list.content, ft.Column) and len(word_list.content.controls) < 1
-            ) or game.state == True:
-                if game_mode_switch.value:
-                    max_score = sum(
-                        len(word) for word, _ in game.words.all_words
-                    )
-                    gm_str1 = f"Max Possible Words / Score: {len(game.words.all_words)} / {max_score}"
-                    gm_str2 = f"Big Word Threshold: {game.words.big_word_threshold+1}"
-                else:
-                    gm_str1 = ""
-                    gm_str2 = ""
-                gm_str3 = f"Min Word length threshold: {game.settings.word_length_min}"
-
-                if game.settings.longest:
-                    if len(game.words.all_words) > 0:
-                        max_length = max(len(word)
-                                         for word, _ in game.words.all_words)
-                        gm_str4 = f"The longest word is {max_length} letters long."
-                    else:
-                        gm_str4 = "Word threshold too high for this grid"
-                else:
-                    gm_str4 = ""
-
-                gm_strings = [s for s in [gm_str1, gm_str3, gm_str4, gm_str2] if s]
-
-                # Update the word list container with max score information
-                set_word_list_content(
-                    lambda _land: [ft.Text(s) for s in gm_strings]
-                )
+            refresh_score_hud()
+            if game.state:
+                word_list.visible = False
+                duplicate_word_list.visible = False
+                layout_play_panels()
+            page.update()
         elif game.settings.playstyle == 1:  # Blitz Mode
             # Add a countdown timer
             blitz_timer = Countdown(
@@ -5480,24 +5459,17 @@ async def main(page: ft.Page):
         Animate progress bars while waiting for new game to initialize.
         Clears progress values to show indeterminate state.
         """
-        while not game.state:
-            # Set progress bars to indeterminate state
-            score_visualiser.value = None
-            score_under.value = None
-            await asyncio.sleep(0.2)  # Short delay between animation frames
-            page.update()  # Update UI to show animation frame
+        # Flutter animates indeterminate progress without a Python polling loop.
+        score_visualiser.value = None
+        score_under.value = None
+        page.update()
 
     async def wordlistcheck():
         # During game initialization or at appropriate points:
-        updated, message = check_wordlist_update(game)
+        updated, message = await asyncio.to_thread(check_wordlist_update, game)
         if updated:
-            # Reload the wordlist into the game object
-            persistent_dir = get_persistent_storage_path()
-            wordlist_file = os.path.join(persistent_dir, "wordlist.txt")
-            game.full_dict = game.load_wordlist(wordlist_file)
-            game._trie = game._build_trie(game.full_dict)
-            # Optionally notify user
-            show_snack(page, "Word list has been updated")
+            # Never replace the dictionary while the current grid is being solved.
+            show_snack(page, "Word list updated — ready for your next game")
 
     async def new_game(e):
         """
@@ -5506,6 +5478,22 @@ async def main(page: ft.Page):
         Args:
             e: Button click event object
         """
+        feedback.cancel()
+        if new_game_btn.disabled:
+            return
+        if celebration.cancel():
+            downdate_reward()
+        new_game_btn.disabled = True
+        show_all_btn.disabled = True
+        word_input.disabled = True
+        submit_btn.disabled = True
+        page.update()
+        wordlist_file = os.path.join(get_persistent_storage_path(), "wordlist.txt")
+        if os.path.isfile(wordlist_file):
+            words = await asyncio.to_thread(game.load_wordlist, wordlist_file)
+            if words and words != game.full_dict:
+                trie = await asyncio.to_thread(game._build_trie, words)
+                game.full_dict, game._trie = words, trie
         asyncio.create_task(wordlistcheck())
         # Reset game state and UI
         undo_selection(None)  # Clear any selected letters
@@ -5523,8 +5511,9 @@ async def main(page: ft.Page):
         game.scores.highscoreval = int(
             settings["high_score"][game.settings.playstyle])
 
-        # Update button states
-        handle_newgame_buttons()
+        # Keep both actions disabled throughout preparation.
+        new_game_btn.disabled = True
+        show_all_btn.disabled = True
 
         # Reset progress bar
         progress_container.height = 0
@@ -5537,9 +5526,9 @@ async def main(page: ft.Page):
         # Start the progress indicator task
         prog_task = asyncio.create_task(prog())
 
-        # Enable user input controls
-        word_input.disabled = False
-        submit_btn.disabled = False
+        # Do not accept words until initialization and filtering are complete.
+        word_input.disabled = True
+        submit_btn.disabled = True
 
         # Generate new grid asynchronously using a separate thread
         grid_task = asyncio.create_task(
@@ -5554,6 +5543,7 @@ async def main(page: ft.Page):
         # Initialize game logic in background thread
         init_task = asyncio.create_task(
             asyncio.to_thread(game.initialize_game))
+        await init_task
 
         # Remove words without definitions if enabled
         if len(game.words.all_words) > 0 and game.settings.test_grid == False:
@@ -5572,7 +5562,8 @@ async def main(page: ft.Page):
         word_or_words = "words" if num_found != 1 else "word"
         score_visualiser.value = 0
         score_under.value = 0
-        score_display.value = f"Score: {game.scores.total_score} (Found {num_found} {word_or_words})"
+        score_hud_state.update(thermometer=0)
+        refresh_score_hud(update_bars=False)
         message_display.value = ""
         # Update container sizes based on screen height
         if game.gridstates.true_page_height > 600:
@@ -5603,13 +5594,15 @@ async def main(page: ft.Page):
         # Start dictionary loading task for classic mode (non-test games)
         if game.settings.playstyle == 0 and game.settings.test_grid == False:
             game.dictionary_task = asyncio.create_task(
-                create_dictionary(game.words.all_words))
+                create_dictionary(game.words.all_words, game.dic))
 
         # Perform final UI updates
         big_word_progress_updater(do_proc=True)  # Update progress indicators
         update_settings_icon()  # Update settings button state
         handle_newgame_buttons()  # Update game control buttons
         game.state = True  # Set game as active
+        word_input.disabled = False
+        submit_btn.disabled = False
         await prog_task  # Wait for progress animation to complete
         game_mode_changed(None)  # Update game mode display
         game.scores.temphighscore = game.scores.highscoreval  # Store current high score
@@ -5620,9 +5613,12 @@ async def main(page: ft.Page):
     new_game_btn.on_click = new_game
 
     async def show_all_words(e):
+        feedback.cancel()
+        if celebration.cancel():
+            downdate_reward()
         show_all_btn.disabled = True
         on_resize(None)
-        submit_score_to_leaderboard(game, manager, force=True)
+        await sync_scores(force=True)
         """
         Display all possible words in the grid when the game ends.
 
@@ -5864,6 +5860,7 @@ async def main(page: ft.Page):
 
         This function changes the sidebar's visibility and updates the toggle button icon accordingly.
         """
+        feedback.cancel()
         sidebar.visible = not sidebar.visible  # Toggle visibility
         toggle_button.icon = (
             ft.Icons.CLOSE
@@ -5958,6 +5955,7 @@ async def main(page: ft.Page):
                 hint_close_btn = ft.IconButton(
                     icon=ft.Icons.CLOSE,
                     icon_color=ft.Colors.ON_PRIMARY,
+                    height=48, width=48,
                 )
                 hint_content = ft.Row(
                     controls=[
@@ -5983,6 +5981,7 @@ async def main(page: ft.Page):
                                         None,
                                         helpcontainer,
                                     ),
+                                    height=48, width=48,
                                 ),
                                 hint_close_btn,
                             ],
@@ -6087,13 +6086,13 @@ async def main(page: ft.Page):
                                 "Enter words you find and score 1 point per letter", size=12,),
                             ft.Button(
                                 "OK, let's play",
-                                height=20,
+                                height=48,
                                 bgcolor=ft.Colors.SECONDARY_CONTAINER,
                                 on_click=lambda _: page.pop_dialog()
                             ),
                             ft.Button(
                                 "More Detail",
-                                height=20,
+                                height=48,
                                 bgcolor=ft.Colors.SECONDARY_CONTAINER,
                                 on_click=lambda e: page.run_task(
                                     open_detailed_help_from_bs, e)
@@ -6208,7 +6207,8 @@ async def main(page: ft.Page):
                     ft.Text(
                         "• Progress bar above grid shows percentage of words found\n"
                         "• Score tracker shows current points and found word count\n"
-                        "• 'BIG WORDS' vertical text shows progress on longer words\n"
+                        "• Blue progress shows words found; pink progress shows points scored, each against its own maximum\n"
+                        "• Tap the BIG WORDS thermometer for threshold, longest length, longest-word count, then title\n"
                         "• High score tracking for each game mode\n"
                         "• Medal system for exceptional performance"
                     ),
@@ -6293,7 +6293,7 @@ async def main(page: ft.Page):
             padding=20,
         ),
         actions=[
-            ft.TextButton("Close", on_click=lambda e: close_detailed_help()),
+            ft.TextButton("Close", on_click=lambda e: close_detailed_help() , height=48,),
         ],
         actions_alignment=ft.MainAxisAlignment.END,
     )
@@ -6308,6 +6308,7 @@ async def main(page: ft.Page):
     handle_newgame_buttons()
     # Final page update
 
+    page.on_resize = on_resize
     page.update()
 
     # Check if auto-restore is enabled
@@ -6341,7 +6342,7 @@ async def main(page: ft.Page):
             # Initialize dictionary task for classic mode
             if game.settings.playstyle == 0 and game.settings.test_grid == False:
                 game.dictionary_task = asyncio.create_task(
-                    create_dictionary(game.words.all_words))
+                    create_dictionary(game.words.all_words, game.dic))
 
             # Update UI elements
             update_display(game)  # Update score and found words display

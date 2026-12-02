@@ -12,6 +12,7 @@ from urllib.request import urlopen, Request
 from urllib.error import HTTPError, URLError
 
 from config import DEFAULT_SETTINGS, BOOLEAN_SETTINGS_KEYS
+from storage_migration import prepare_storage
 
 
 def get_persistent_storage_path():
@@ -22,6 +23,7 @@ def get_persistent_storage_path():
         str: Path to the persistent storage directory.
     """
     persistent_dir = os.getenv("FLET_APP_STORAGE_DATA", "assets")
+    persistent_dir = prepare_storage(persistent_dir)
     if not os.path.exists(persistent_dir):
         try:
             os.makedirs(persistent_dir)
@@ -428,8 +430,6 @@ def check_wordlist_update(game):
     assets_metadata = os.path.join("assets", "wordlist_metadata.json")
     wordlist_url = "https://www.wordiculum.com/game_data/wordlist.txt"
     ssl_context = ssl.create_default_context()
-    ssl_context.check_hostname = False
-    ssl_context.verify_mode = ssl.CERT_NONE
 
     # Load local metadata
     try:
@@ -460,7 +460,7 @@ def check_wordlist_update(game):
             if not local_metadata["last_modified"] or server_timestamp != local_metadata["last_modified"]:
                 # Download updated wordlist
                 req = Request(wordlist_url, headers=headers)
-                with urlopen(req, timeout=30) as response:
+                with urlopen(req, context=ssl_context, timeout=30) as response:
                     content = response.read().decode('utf-8')
 
                     # Write to temporary file first
@@ -488,15 +488,6 @@ def check_wordlist_update(game):
 
                     # Move temp metadata to final location
                     os.replace(temp_metadata, metadata_file)
-
-                    # Also update assets copy for sharing/backup
-                    try:
-                        with open(os.path.join("assets", "wordlist.txt"), "w", encoding='utf-8') as f:
-                            f.write(content)
-                        with open(assets_metadata, "w") as f:
-                            json.dump(local_metadata, f)
-                    except Exception as e:
-                        pass
 
                     return True, "Wordlist updated successfully"
             else:

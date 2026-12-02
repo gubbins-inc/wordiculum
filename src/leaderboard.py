@@ -38,7 +38,7 @@ def api_request(params=None, post_data=None, url=None):
                 target_url = f"{target_url}?{urlencode(params)}"
             request = Request(target_url, headers=headers)
 
-        with urlopen(request) as response:
+        with urlopen(request, timeout=10) as response:
             result = json.loads(response.read())
             return result, None
     except Exception as e:
